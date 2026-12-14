@@ -1,8 +1,12 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { Button, Field, Input, PasswordInput } from "../components/ui";
+import { Button } from "../components/ui/button";
+import { Field } from "../components/ui/field";
+import { Input } from "../components/ui/input";
+import { PasswordInput } from "../components/ui/password-input";
+import { Text } from "../components/ui/text";
 import { supabase } from "../lib/supabase";
 import { color } from "../theme";
 
@@ -27,37 +31,27 @@ export function SignIn() {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          <View style={styles.brand}>
-            <Text style={styles.wordmark}>zaroori</Text>
-            <Text style={styles.product}>Scout</Text>
+    <SafeAreaView style={{ flex: 1, backgroundColor: color.cream }}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerClassName="grow justify-center gap-4 p-6" keyboardShouldPersistTaps="handled">
+          <View className="flex-row items-baseline gap-2">
+            <Text className="text-[40px] font-extrabold tracking-[-1.5px]">zaroori</Text>
+            <Text className="text-xl font-semibold">Scout</Text>
           </View>
-          <Text style={styles.lead}>Sign in with the account the owner gave you.</Text>
+          <Text className="text-muted-foreground">Sign in with the account the owner gave you.</Text>
           <Field label="Email">
             <Input value={email} onChangeText={setEmail} editable={!busy} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="email" />
           </Field>
           <Field label="Password">
             <PasswordInput value={password} onChangeText={setPassword} textContentType="password" autoComplete="current-password" onSubmitEditing={signIn} returnKeyType="go" />
           </Field>
-          {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-          <Button label={busy ? "Signing in…" : "Sign in"} onPress={signIn} busy={busy} />
-          <Text style={styles.note}>Forgot your password? Ask the owner to reset it from the dashboard.</Text>
+          {error && <Text accessibilityRole="alert" className="text-[15px] text-destructive">{error}</Text>}
+          <Button loading={busy} onPress={signIn}>
+            <Text>{busy ? "Signing in…" : "Sign in"}</Text>
+          </Button>
+          <Text className="text-center text-sm text-muted-foreground">Forgot your password? Ask the owner to reset it from the dashboard.</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.cream },
-  flex: { flex: 1 },
-  body: { flexGrow: 1, justifyContent: "center", gap: 16, padding: 24 },
-  brand: { flexDirection: "row", alignItems: "baseline", gap: 8 },
-  wordmark: { fontSize: 40, fontWeight: "800", letterSpacing: -1.5, color: color.ink },
-  product: { fontSize: 20, fontWeight: "600", color: color.ink },
-  lead: { fontSize: 16, color: color.muted },
-  error: { fontSize: 15, color: color.danger },
-  note: { fontSize: 14, color: color.muted, textAlign: "center" },
-});

@@ -1,12 +1,20 @@
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Camera, Check, Search, Sparkles } from "lucide-react-native";
 
-import { Button, Input, PickerField } from "../components/ui";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { PickerField } from "../components/ui/picker-field";
+import { Text } from "../components/ui/text";
 import type { Catalog } from "../lib/catalog";
 import { nameFromPhoto } from "../lib/naming";
 import { type Photo, choosePhoto, takePhoto } from "../lib/photo";
 import { enqueue, retryNow, useQueue } from "../lib/queue";
-import { TOUCH, color, radius } from "../theme";
+import { cn } from "../lib/utils";
+import { color } from "../theme";
 
 /** One question per screen, in this order. "done" is the thank-you screen after saving. */
 const ORDER = ["photo", "name", "shop", "price", "check"] as const;
@@ -215,72 +223,86 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const uploadLine = queue.pending === 0 ? "Everything is uploaded" : `${queue.pending} ${queue.pending === 1 ? "item is" : "items are"} waiting to upload`;
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-      <ScrollView ref={scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      <ScrollView ref={scroll} contentContainerClassName="grow gap-4 p-4 pb-6" keyboardShouldPersistTaps="handled">
         {step !== "done" && (
           <>
-            <View style={styles.progress} accessibilityRole="progressbar" accessibilityLabel={`Step ${index + 1} of ${ORDER.length}`}>
-              <Text style={styles.stepCount}>
+            <View className="gap-2" accessibilityRole="progressbar" accessibilityLabel={`Step ${index + 1} of ${ORDER.length}`}>
+              <Text className="text-[13px] font-bold text-muted-foreground">
                 Step {index + 1} of {ORDER.length}
               </Text>
-              <View style={styles.bars}>
+              <View className="flex-row gap-1.5">
                 {ORDER.map((name, at) => (
-                  <View key={name} style={[styles.bar, at <= index && styles.barOn]} />
+                  <View key={name} className={cn("h-1.5 flex-1 rounded-full", at <= index ? "bg-primary-deep" : "bg-border")} />
                 ))}
               </View>
             </View>
-            <View style={styles.question}>
-              <Text accessibilityRole="header" style={styles.title}>{QUESTION[step].title}</Text>
-              <Text style={styles.help}>{QUESTION[step].help}</Text>
+            <View className="gap-1">
+              <Text accessibilityRole="header" className={TITLE}>{QUESTION[step].title}</Text>
+              <Text className={HELP}>{QUESTION[step].help}</Text>
             </View>
           </>
         )}
 
         {step === "photo" && (
           <>
-            <Pressable accessibilityRole="button" accessibilityLabel={photo ? "Take the photo again" : "Open the camera"} disabled={opening} onPress={() => void pick("camera")} style={[styles.photoBox, !photo && styles.photoEmpty, errors.photo ? styles.photoError : null]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={photo ? "Take the photo again" : "Open the camera"}
+              disabled={opening}
+              onPress={() => void pick("camera")}
+              className={cn("aspect-[4/3] items-center justify-center gap-3 overflow-hidden rounded-card", photo ? "bg-foreground" : "border-2 border-dashed border-border bg-muted", errors.photo && "border-destructive")}
+            >
               {photo ? (
                 <>
-                  <Image source={{ uri: photo.uri }} style={styles.photoImage} resizeMode="cover" />
-                  <View style={styles.retake}><Text style={styles.retakeText}>Take it again</Text></View>
+                  <Image source={{ uri: photo.uri }} className="absolute inset-0 h-full w-full" resizeMode="cover" />
+                  <View className={RETAKE}><Text className="text-sm font-semibold text-background">Take it again</Text></View>
                 </>
               ) : opening ? (
                 <ActivityIndicator color={color.ink} />
               ) : (
                 <>
-                  <View style={styles.cameraDisc}><Text style={styles.cameraGlyph}>📷</Text></View>
-                  <Text style={styles.photoTitle}>Tap here to open the camera</Text>
+                  <View className="h-[76px] w-[76px] items-center justify-center rounded-full bg-primary"><Camera size={34} color={color.ink} /></View>
+                  <Text className="font-bold">Tap here to open the camera</Text>
                 </>
               )}
             </Pressable>
             {errors.photo === "denied" ? (
-              <View style={styles.notice}>
-                <Text style={styles.noticeText}>The camera is switched off for this app. Allow it in the phone settings, then come back.</Text>
-                <Button label="Open phone settings" variant="outline" onPress={() => void Linking.openSettings()} />
-              </View>
+              <Alert variant="warning">
+                <Text>The camera is switched off for this app. Allow it in the phone settings, then come back.</Text>
+                <Button variant="outline" onPress={() => void Linking.openSettings()}>
+                  <Text>Open phone settings</Text>
+                </Button>
+              </Alert>
             ) : errors.photo ? (
-              <Text accessibilityRole="alert" style={styles.error}>{errors.photo}</Text>
+              <Text accessibilityRole="alert" className={ERROR}>{errors.photo}</Text>
             ) : null}
-            <Button label="Use a photo already on this phone" variant="ghost" disabled={opening} busy={source === "gallery"} onPress={() => void pick("gallery")} />
+            <Button variant="ghost" disabled={opening} loading={source === "gallery"} onPress={() => void pick("gallery")}>
+              <Text>Use a photo already on this phone</Text>
+            </Button>
 
-            <View style={styles.queue}>
-              <View style={[styles.dot, { backgroundColor: queue.online ? color.success : color.warning }]} />
-              <View style={styles.flex}>
-                <Text style={styles.queueTitle}>{queue.online ? uploadLine : `No signal · ${uploadLine.toLowerCase()}`}</Text>
+            <View className="mt-auto flex-row items-center gap-2.5 rounded-card bg-muted p-3 pl-3.5">
+              <View className={cn("h-2.5 w-2.5 rounded-full", queue.online ? "bg-success" : "bg-warning")} />
+              <View className="flex-1">
+                <Text className="text-sm font-semibold">{queue.online ? uploadLine : `No signal · ${uploadLine.toLowerCase()}`}</Text>
                 {queue.failing > 0 && queue.lastError ? (
-                  <Text numberOfLines={2} style={styles.queueNote}>Trying again by itself. Last problem: {queue.lastError}</Text>
+                  <Text numberOfLines={2} className="mt-0.5 text-[13px] text-muted-foreground">Trying again by itself. Last problem: {queue.lastError}</Text>
                 ) : !queue.online ? (
-                  <Text style={styles.queueNote}>Keep going. Items are kept on this phone and upload later.</Text>
+                  <Text className="mt-0.5 text-[13px] text-muted-foreground">Keep going. Items are kept on this phone and upload later.</Text>
                 ) : null}
               </View>
-              {queue.pending > 0 && queue.online && <Button label={queue.syncing ? "Uploading" : "Upload now"} variant="outline" busy={queue.syncing} onPress={() => void retryNow()} style={styles.sync} />}
+              {queue.pending > 0 && queue.online && (
+                <Button variant="outline" size="sm" loading={queue.syncing} onPress={() => void retryNow()}>
+                  <Text>{queue.syncing ? "Uploading" : "Upload now"}</Text>
+                </Button>
+              )}
             </View>
           </>
         )}
 
         {step === "name" && (
           <>
-            {photo && <Image source={{ uri: photo.uri }} style={styles.namePhoto} resizeMode="cover" accessibilityIgnoresInvertColors />}
+            {photo && <Image source={{ uri: photo.uri }} className="aspect-video w-full rounded-card bg-muted" resizeMode="cover" accessibilityIgnoresInvertColors />}
             <Input
               accessibilityLabel="Item name"
               value={itemName}
@@ -294,30 +316,36 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
               autoCorrect={false}
               returnKeyType="done"
               onSubmitEditing={next}
-              style={styles.bigInput}
+              className="min-h-[60px] text-xl font-semibold"
             />
             {errors.item_name ? (
-              <Text accessibilityRole="alert" style={styles.error}>{errors.item_name}</Text>
+              <Text accessibilityRole="alert" className={ERROR}>{errors.item_name}</Text>
             ) : reading ? (
-              <View style={styles.reading}>
+              <View className="flex-row items-center gap-2.5">
                 <ActivityIndicator color={color.ink} />
-                <Text style={styles.readingText}>Reading the name from your photo. You can also type it.</Text>
+                <Text className="flex-1 text-[15px] text-muted-foreground">Reading the name from your photo. You can also type it.</Text>
               </View>
             ) : filled ? (
-              <View style={styles.tip}>
-                <Text style={styles.tipText}>✨ We read this from your photo. If it is wrong, tap the name and fix it.</Text>
-              </View>
+              <Alert variant="tip" className="flex-row items-start gap-2">
+                <Sparkles size={18} color={color.ink} />
+                <Text className="flex-1">We read this from your photo. If it is wrong, tap the name and fix it.</Text>
+              </Alert>
             ) : readNote ? (
-              <Text style={styles.help}>{readNote}</Text>
+              <Text className={HELP}>{readNote}</Text>
             ) : null}
           </>
         )}
 
         {step === "shop" && (
           <>
-            {catalog.vendors.length > 8 && <Input accessibilityLabel="Search shops" value={shopSearch} onChangeText={setShopSearch} placeholder="🔍  Search by shop or market" autoCorrect={false} returnKeyType="search" />}
-            {errors.vendor_id && <Text accessibilityRole="alert" style={styles.error}>{errors.vendor_id}</Text>}
-            <View style={styles.choices} accessibilityRole="radiogroup">
+            {catalog.vendors.length > 8 && (
+              <View className="justify-center">
+                <Input accessibilityLabel="Search shops" value={shopSearch} onChangeText={setShopSearch} placeholder="Search by shop or market" autoCorrect={false} returnKeyType="search" className="pl-11" />
+                <View className="absolute left-3.5" pointerEvents="none"><Search size={18} color={color.muted} /></View>
+              </View>
+            )}
+            {errors.vendor_id && <Text accessibilityRole="alert" className={ERROR}>{errors.vendor_id}</Text>}
+            <View className="gap-2" accessibilityRole="radiogroup">
               {shops.slice(0, SHOPS_SHOWN).map((vendor) => {
                 const chosen = vendor.id === vendorId;
                 return (
@@ -330,34 +358,34 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
                       // Picking a shop is the whole answer, so move on without a second tap.
                       goTo(fixing ? "check" : "price");
                     }}
-                    style={({ pressed }) => [styles.choice, chosen && styles.choiceOn, pressed && styles.choicePressed]}
+                    className={cn("min-h-[60px] flex-row items-center gap-3 rounded-field border px-3.5 py-2.5 active:bg-muted", chosen ? "border-primary-deep bg-accent" : "border-border")}
                   >
-                    <View style={[styles.radio, chosen && styles.radioOn]}>{chosen && <View style={styles.radioDot} />}</View>
-                    <View style={styles.flex}>
-                      <Text style={styles.choiceTitle}>{vendor.name}</Text>
-                      {chosen && !shopSearch ? <Text style={styles.choiceDetail}>Your last shop{vendor.market ? ` · ${vendor.market}` : ""}</Text> : vendor.market ? <Text style={styles.choiceDetail}>{vendor.market}</Text> : null}
+                    <View className={cn("h-6 w-6 items-center justify-center rounded-full border-2", chosen ? "border-foreground" : "border-border")}>{chosen && <View className="h-3 w-3 rounded-full bg-foreground" />}</View>
+                    <View className="flex-1">
+                      <Text className="text-[17px] font-semibold">{vendor.name}</Text>
+                      {chosen && !shopSearch ? <Text className="mt-0.5 text-sm text-muted-foreground">Your last shop{vendor.market ? ` · ${vendor.market}` : ""}</Text> : vendor.market ? <Text className="mt-0.5 text-sm text-muted-foreground">{vendor.market}</Text> : null}
                     </View>
                   </Pressable>
                 );
               })}
             </View>
             {catalog.vendors.length === 0 ? (
-              <View style={styles.notice}>
-                <Text style={styles.noticeText}>The list of shops has not loaded yet. Open the app once where there is signal, and it will be kept on this phone.</Text>
-              </View>
+              <Alert variant="warning">
+                <Text>The list of shops has not loaded yet. Open the app once where there is signal, and it will be kept on this phone.</Text>
+              </Alert>
             ) : shops.length === 0 ? (
-              <Text style={styles.help}>No shop matches “{shopSearch.trim()}”. Try a shorter word.</Text>
+              <Text className={HELP}>No shop matches “{shopSearch.trim()}”. Try a shorter word.</Text>
             ) : shops.length > SHOPS_SHOWN ? (
-              <Text style={styles.help}>Showing the first {SHOPS_SHOWN} shops. Search to find the others.</Text>
+              <Text className={HELP}>Showing the first {SHOPS_SHOWN} shops. Search to find the others.</Text>
             ) : null}
-            {catalog.vendors.length > 0 && <Text style={styles.help}>Shop not in the list? Ask the office to add it.</Text>}
+            {catalog.vendors.length > 0 && <Text className={HELP}>Shop not in the list? Ask the office to add it.</Text>}
           </>
         )}
 
         {step === "price" && (
           <>
-            <View style={[styles.priceBox, errors.price ? styles.invalid : null]}>
-              <Text style={styles.priceUnit}>Rs</Text>
+            <View className={cn("min-h-[76px] flex-row items-center gap-2.5 rounded-card border px-[18px]", errors.price ? "border-destructive" : "border-input")}>
+              <Text className="text-2xl font-bold text-muted-foreground">Rs</Text>
               <TextInput
                 accessibilityLabel="Price in rupees"
                 value={price}
@@ -369,44 +397,45 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
                 placeholder="0"
                 placeholderTextColor={color.muted}
                 returnKeyType="done"
-                style={styles.priceInput}
+                className="min-h-touch flex-1 p-0 text-[34px] font-extrabold text-foreground"
               />
             </View>
-            {errors.price && <Text accessibilityRole="alert" style={styles.error}>{errors.price}</Text>}
+            {errors.price && <Text accessibilityRole="alert" className={ERROR}>{errors.price}</Text>}
             <Button
-              label="The seller did not give a price"
               variant="outline"
               onPress={() => {
                 setPrice("");
                 if (notes.trim().length > 2000) return setErrors({ notes: "That note is too long. Make it shorter." });
                 goTo("check");
               }}
-            />
-            <View style={styles.extra}>
-              <Text style={styles.label}>Anything else the seller said? You can skip this.</Text>
-              <Input accessibilityLabel="Note" value={notes} onChangeText={setNotes} multiline placeholder="Smallest order, colours, delivery time" invalid={Boolean(errors.notes)} style={styles.notes} textAlignVertical="top" />
-              {errors.notes && <Text accessibilityRole="alert" style={styles.error}>{errors.notes}</Text>}
+            >
+              <Text>The seller did not give a price</Text>
+            </Button>
+            <View className="mt-2 gap-2">
+              <Label className="text-[15px]">Anything else the seller said? You can skip this.</Label>
+              <Input accessibilityLabel="Note" value={notes} onChangeText={setNotes} multiline placeholder="Smallest order, colours, delivery time" invalid={Boolean(errors.notes)} className="min-h-[88px] pt-3" textAlignVertical="top" />
+              {errors.notes && <Text accessibilityRole="alert" className={ERROR}>{errors.notes}</Text>}
             </View>
           </>
         )}
 
         {step === "check" && (
           <>
-            <View style={styles.summary}>
+            <Card className="overflow-hidden">
               {photo && (
                 <Pressable accessibilityRole="button" accessibilityLabel="Change the photo" onPress={() => fix("photo")}>
-                  <Image source={{ uri: photo.uri }} style={styles.summaryPhoto} resizeMode="cover" />
-                  <View style={styles.retake}><Text style={styles.retakeText}>Change photo</Text></View>
+                  <Image source={{ uri: photo.uri }} className="aspect-video w-full bg-muted" resizeMode="cover" />
+                  <View className={RETAKE}><Text className="text-sm font-semibold text-background">Change photo</Text></View>
                 </Pressable>
               )}
               <Line label="Item" value={itemName.trim()} onPress={() => fix("name")} />
               <Line label="Shop" value={shop ? `${shop.name}${shop.market ? ` · ${shop.market}` : ""}` : "Not picked"} onPress={() => fix("shop")} />
               <Line label="Price" value={readPrice(price).amount != null ? rupees(readPrice(price).amount!) : "No price given"} onPress={() => fix("price")} />
               <Line label="Note" value={notes.trim() || "No note"} faded={!notes.trim()} onPress={() => fix("price")} last />
-            </View>
+            </Card>
             {catalog.skus.length > 0 && (
-              <View style={styles.extra}>
-                <Text style={styles.label}>Same as a product we already sell? You can skip this.</Text>
+              <View className="mt-2 gap-2">
+                <Label className="text-[15px]">Same as a product we already sell? You can skip this.</Label>
                 <PickerField
                   title="Our products"
                   placeholder="Not one of ours, or not sure"
@@ -417,36 +446,52 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
                 />
               </View>
             )}
-            {errors.form && <Text accessibilityRole="alert" style={styles.error}>{errors.form}</Text>}
+            {errors.form && <Text accessibilityRole="alert" className={ERROR}>{errors.form}</Text>}
           </>
         )}
 
         {step === "done" && (
-          <View style={styles.done}>
-            <View style={styles.doneDisc}><Text style={styles.doneGlyph}>✓</Text></View>
-            <Text accessibilityRole="header" style={styles.doneTitle}>Saved</Text>
-            <Text style={styles.doneName}>{savedName}</Text>
-            <Text style={styles.doneHelp}>
+          <View className="flex-1 items-center justify-center gap-2 py-6">
+            <View className="h-24 w-24 items-center justify-center rounded-full bg-success"><Check size={56} strokeWidth={3} color={color.white} /></View>
+            <Text accessibilityRole="header" className="mt-2 text-3xl font-extrabold">Saved</Text>
+            <Text className="text-center text-lg font-semibold">{savedName}</Text>
+            <Text className={cn(HELP, "text-center")}>
               {queue.pending === 0 ? "It is uploaded. The office can see it now." : queue.online ? "It is uploading to the office now. You do not need to wait." : "No signal right now. It is safe on this phone and uploads by itself later."}
             </Text>
-            <View style={styles.doneActions}>
-              <Button label="📷  Scout another item" disabled={opening} busy={source === "camera"} onPress={another} style={styles.tall} />
-              {shop && <Text style={styles.doneShop}>Still at {shop.name}. You can change the shop on the way.</Text>}
-              <Button label="See my entries" variant="outline" onPress={onSeeEntries} />
+            <View className="mt-6 gap-2.5 self-stretch">
+              <Button size="lg" disabled={opening} loading={source === "camera"} onPress={another}>
+                {source !== "camera" && <Camera size={20} color={color.ink} />}
+                <Text>Scout another item</Text>
+              </Button>
+              {shop && <Text className="text-center text-sm text-muted-foreground">Still at {shop.name}. You can change the shop on the way.</Text>}
+              <Button variant="outline" onPress={onSeeEntries}>
+                <Text>See my entries</Text>
+              </Button>
             </View>
           </View>
         )}
       </ScrollView>
 
       {step !== "done" && (
-        <View style={styles.footer}>
-          {step !== "photo" && <Button label="Back" variant="outline" disabled={saving} onPress={back} style={styles.tall} />}
+        <View className="flex-row gap-2 border-t border-border bg-background px-4 py-2.5">
+          {step !== "photo" && (
+            <Button variant="outline" size="lg" disabled={saving} onPress={back}>
+              <Text>Back</Text>
+            </Button>
+          )}
           {step === "check" ? (
-            <Button label={saving ? "Saving…" : "Save item"} busy={saving} onPress={() => void save()} style={[styles.flex, styles.tall]} />
+            <Button size="lg" className="flex-1" loading={saving} onPress={() => void save()}>
+              <Text>{saving ? "Saving…" : "Save item"}</Text>
+            </Button>
           ) : step === "photo" && !photo ? (
-            <Button label="📷  Open the camera" disabled={opening} busy={source === "camera"} onPress={() => void pick("camera")} style={[styles.flex, styles.tall]} />
+            <Button size="lg" className="flex-1" disabled={opening} loading={source === "camera"} onPress={() => void pick("camera")}>
+              {source !== "camera" && <Camera size={20} color={color.ink} />}
+              <Text>Open the camera</Text>
+            </Button>
           ) : (
-            <Button label={fixing ? "Done" : "Next"} onPress={next} style={[styles.flex, styles.tall]} />
+            <Button size="lg" className="flex-1" onPress={next}>
+              <Text>{fixing ? "Done" : "Next"}</Text>
+            </Button>
           )}
         </View>
       )}
@@ -457,89 +502,18 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
 /** One answer on the check screen. Tapping it reopens that question. */
 function Line({ label, value, onPress, faded = false, last = false }: { label: string; value: ReactNode; onPress: () => void; faded?: boolean; last?: boolean }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityHint={`Change the ${label.toLowerCase()}`} onPress={onPress} style={({ pressed }) => [styles.line, !last && styles.lineRule, pressed && styles.choicePressed]}>
-      <View style={styles.flex}>
-        <Text style={styles.lineLabel}>{label}</Text>
-        <Text style={[styles.lineValue, faded && styles.lineFaded]}>{value}</Text>
+    <Pressable accessibilityRole="button" accessibilityHint={`Change the ${label.toLowerCase()}`} onPress={onPress} className={cn("min-h-16 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-muted", !last && "border-b border-border")}>
+      <View className="flex-1">
+        <Text className="text-[13px] font-semibold text-muted-foreground">{label}</Text>
+        <Text className={cn("mt-0.5 text-[17px]", faded ? "text-muted-foreground" : "font-semibold")}>{value}</Text>
       </View>
-      <Text style={styles.lineChange}>Change</Text>
+      <Text className="text-sm font-bold underline">Change</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  body: { flexGrow: 1, gap: 16, padding: 16, paddingBottom: 24 },
-  progress: { gap: 8 },
-  stepCount: { fontSize: 13, fontWeight: "700", color: color.muted },
-  bars: { flexDirection: "row", gap: 6 },
-  bar: { flex: 1, height: 6, borderRadius: 3, backgroundColor: color.border },
-  barOn: { backgroundColor: color.yellowDeep },
-  question: { gap: 4 },
-  title: { fontSize: 26, lineHeight: 32, fontWeight: "800", letterSpacing: -0.5, color: color.text },
-  help: { fontSize: 15, lineHeight: 21, color: color.muted },
-  label: { fontSize: 15, fontWeight: "600", color: color.text },
-  error: { fontSize: 15, fontWeight: "600", color: color.danger },
-  invalid: { borderColor: color.danger },
-  tall: { minHeight: 56 },
-
-  photoBox: { aspectRatio: 4 / 3, alignItems: "center", justifyContent: "center", gap: 12, overflow: "hidden", borderRadius: radius.card, backgroundColor: color.ink },
-  photoEmpty: { borderWidth: 2, borderStyle: "dashed", borderColor: color.border, backgroundColor: color.surface },
-  photoError: { borderColor: color.danger },
-  photoImage: { ...StyleSheet.absoluteFill },
-  retake: { position: "absolute", right: 12, bottom: 12, borderRadius: radius.pill, backgroundColor: "rgba(23,23,27,0.85)", paddingHorizontal: 16, paddingVertical: 10 },
-  retakeText: { fontSize: 14, fontWeight: "600", color: color.white },
-  cameraDisc: { width: 76, height: 76, borderRadius: 38, alignItems: "center", justifyContent: "center", backgroundColor: color.yellow },
-  cameraGlyph: { fontSize: 34 },
-  photoTitle: { fontSize: 16, fontWeight: "700", color: color.text },
-  notice: { gap: 12, borderRadius: radius.card, backgroundColor: color.warningSoft, padding: 14 },
-  noticeText: { fontSize: 15, lineHeight: 21, color: color.text },
-  queue: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: "auto", borderRadius: radius.card, backgroundColor: color.surface, padding: 12, paddingLeft: 14 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  queueTitle: { fontSize: 14, fontWeight: "600", color: color.text },
-  queueNote: { marginTop: 2, fontSize: 13, color: color.muted },
-  sync: { minHeight: 40, paddingHorizontal: 14 },
-
-  namePhoto: { width: "100%", aspectRatio: 16 / 9, borderRadius: radius.card, backgroundColor: color.surface },
-  bigInput: { minHeight: 60, fontSize: 20, fontWeight: "600" },
-  reading: { flexDirection: "row", alignItems: "center", gap: 10 },
-  readingText: { flex: 1, fontSize: 15, color: color.muted },
-  tip: { borderRadius: radius.field, backgroundColor: color.cream, padding: 12 },
-  tipText: { fontSize: 15, lineHeight: 21, color: color.text },
-
-  choices: { gap: 8 },
-  choice: { minHeight: 60, flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderColor: color.border, borderRadius: radius.field, paddingHorizontal: 14, paddingVertical: 10 },
-  choiceOn: { borderColor: color.yellowDeep, backgroundColor: color.cream },
-  choicePressed: { backgroundColor: color.surface },
-  choiceTitle: { fontSize: 17, fontWeight: "600", color: color.text },
-  choiceDetail: { marginTop: 2, fontSize: 14, color: color.muted },
-  radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: color.border, alignItems: "center", justifyContent: "center" },
-  radioOn: { borderColor: color.ink },
-  radioDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: color.ink },
-
-  priceBox: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 76, borderWidth: 1, borderColor: color.border, borderRadius: radius.card, paddingHorizontal: 18 },
-  priceUnit: { fontSize: 24, fontWeight: "700", color: color.muted },
-  priceInput: { flex: 1, minHeight: TOUCH, fontSize: 34, fontWeight: "800", color: color.text, padding: 0 },
-  extra: { gap: 8, marginTop: 8 },
-  notes: { minHeight: 88, paddingTop: 12 },
-
-  summary: { overflow: "hidden", borderWidth: 1, borderColor: color.border, borderRadius: radius.card },
-  summaryPhoto: { width: "100%", aspectRatio: 16 / 9, backgroundColor: color.surface },
-  line: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  lineRule: { borderBottomWidth: 1, borderBottomColor: color.border },
-  lineLabel: { fontSize: 13, fontWeight: "600", color: color.muted },
-  lineValue: { marginTop: 2, fontSize: 17, fontWeight: "600", color: color.text },
-  lineFaded: { fontWeight: "400", color: color.muted },
-  lineChange: { fontSize: 14, fontWeight: "700", color: color.text, textDecorationLine: "underline" },
-
-  done: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 24 },
-  doneDisc: { width: 96, height: 96, borderRadius: 48, alignItems: "center", justifyContent: "center", backgroundColor: color.success },
-  doneGlyph: { fontSize: 52, fontWeight: "800", color: color.white },
-  doneTitle: { marginTop: 8, fontSize: 30, fontWeight: "800", color: color.text },
-  doneName: { fontSize: 18, fontWeight: "600", color: color.text, textAlign: "center" },
-  doneHelp: { fontSize: 15, lineHeight: 21, color: color.muted, textAlign: "center" },
-  doneActions: { alignSelf: "stretch", gap: 10, marginTop: 24 },
-  doneShop: { fontSize: 14, color: color.muted, textAlign: "center" },
-
-  footer: { flexDirection: "row", gap: 8, borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background, paddingHorizontal: 16, paddingVertical: 10 },
-});
+// Looks shared by several steps.
+const TITLE = "text-[26px] font-extrabold leading-8 tracking-[-0.5px]";
+const HELP = "text-[15px] leading-[21px] text-muted-foreground";
+const ERROR = "text-[15px] font-semibold text-destructive";
+const RETAKE = "absolute bottom-3 right-3 rounded-full bg-foreground/85 px-4 py-2.5";

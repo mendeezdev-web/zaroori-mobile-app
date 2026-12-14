@@ -1,12 +1,17 @@
 import type { Session } from "@supabase/supabase-js";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import "./global.css";
+
+import { ActivityIndicator, Alert, Pressable, View } from "react-native";
+import { Camera, ClipboardList, type LucideIcon } from "lucide-react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-import { Button } from "./src/components/ui";
+import { Button } from "./src/components/ui/button";
+import { Text } from "./src/components/ui/text";
 import { type Catalog, cachedCatalog, fetchCatalog } from "./src/lib/catalog";
 import { configured } from "./src/lib/config";
+import { cn } from "./src/lib/utils";
 import { pendingCount, startQueue, useQueue } from "./src/lib/queue";
 import { supabase } from "./src/lib/supabase";
 import { Capture } from "./src/screens/Capture";
@@ -42,7 +47,7 @@ function Root() {
 
   if (session === undefined) {
     return (
-      <View style={styles.center}>
+      <View className="flex-1 items-center justify-center bg-background">
         <ActivityIndicator color={color.ink} />
       </View>
     );
@@ -92,31 +97,31 @@ function Home({ userId, email }: { userId: string; email: string }) {
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "left", "right", "bottom"]}>
-      <View style={styles.header}>
-        <Text style={styles.wordmark}>zaroori</Text>
-        <Text style={styles.product}>Scout</Text>
-        <Text numberOfLines={1} style={styles.email}>{email}</Text>
+    <SafeAreaView style={{ flex: 1, backgroundColor: color.background }} edges={["top", "left", "right", "bottom"]}>
+      <View className="flex-row items-baseline gap-2 bg-primary px-4 py-3">
+        <Text className="text-[22px] font-extrabold tracking-[-1px]">zaroori</Text>
+        <Text className="text-sm font-bold">Scout</Text>
+        <Text numberOfLines={1} className="flex-1 text-right text-xs opacity-70">{email}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Sign out" accessibilityState={{ busy: leaving, disabled: leaving }} disabled={leaving} hitSlop={10} onPress={() => void signOut()}>
-          {leaving ? <ActivityIndicator size="small" color={color.muted} /> : <Text style={styles.signOut}>Sign out</Text>}
+          {leaving ? <ActivityIndicator size="small" color={color.muted} /> : <Text className="text-[13px] font-bold underline">Sign out</Text>}
         </Pressable>
       </View>
 
       {allowed === false ? (
-        <Message title="This account cannot scout" body="Ask the owner to give your role the scout permission, then open the app again." action={<Button label="Sign out" variant="outline" busy={leaving} onPress={() => void signOut()} />} />
+        <Message title="This account cannot scout" body="Ask the owner to give your role the scout permission, then open the app again." action={<Button variant="outline" loading={leaving} onPress={() => void signOut()}><Text>Sign out</Text></Button>} />
       ) : (
         <>
           {/* Both tabs stay mounted, so a half-filled capture is not lost when the scout looks at the list. */}
-          <View style={[styles.flex, tab !== "capture" && styles.hidden]}>
+          <View className={tab === "capture" ? "flex-1" : "hidden"}>
             <Capture userId={userId} catalog={catalog} active={tab === "capture"} onSeeEntries={() => setTab("entries")} />
           </View>
-          <View style={[styles.flex, tab !== "entries" && styles.hidden]}>
+          <View className={tab === "entries" ? "flex-1" : "hidden"}>
             <Entries userId={userId} vendors={catalog.vendors} active={tab === "entries"} />
           </View>
 
-          <View style={styles.tabs} accessibilityRole="tablist">
-            <TabButton label="Capture" glyph="📷" active={tab === "capture"} onPress={() => setTab("capture")} />
-            <TabButton label="My entries" glyph="📋" active={tab === "entries"} onPress={() => setTab("entries")} badge={queue.pending} />
+          <View className="flex-row border-t border-border bg-background" accessibilityRole="tablist">
+            <TabButton label="Capture" icon={Camera} active={tab === "capture"} onPress={() => setTab("capture")} />
+            <TabButton label="My entries" icon={ClipboardList} active={tab === "entries"} onPress={() => setTab("entries")} badge={queue.pending} />
           </View>
         </>
       )}
@@ -124,51 +129,28 @@ function Home({ userId, email }: { userId: string; email: string }) {
   );
 }
 
-function TabButton({ label, glyph, active, onPress, badge = 0 }: { label: string; glyph: string; active: boolean; onPress: () => void; badge?: number }) {
+function TabButton({ label, icon: Icon, active, onPress, badge = 0 }: { label: string; icon: LucideIcon; active: boolean; onPress: () => void; badge?: number }) {
   return (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={badge > 0 ? `${label}, ${badge} waiting to upload` : label} onPress={onPress} style={styles.tab}>
-      <View style={[styles.tabPill, active && styles.tabPillOn]}>
-        <Text style={styles.tabGlyph}>{glyph}</Text>
+    <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={badge > 0 ? `${label}, ${badge} waiting to upload` : label} onPress={onPress} className="flex-1 items-center gap-0.5 pb-1.5 pt-2">
+      <View className={cn("h-[30px] w-14 items-center justify-center rounded-full", active && "bg-primary")}>
+        <Icon size={20} color={active ? color.ink : color.muted} />
         {badge > 0 && (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{badge}</Text>
+          <View className="absolute -right-1.5 -top-1 h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-[5px]">
+            <Text className="text-[11px] font-bold text-background">{badge}</Text>
           </View>
         )}
       </View>
-      <Text style={[styles.tabLabel, active && styles.tabLabelOn]}>{label}</Text>
+      <Text className={cn("text-xs font-semibold", active ? "text-foreground" : "text-muted-foreground")}>{label}</Text>
     </Pressable>
   );
 }
 
 function Message({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
   return (
-    <View style={styles.center}>
-      <Text style={styles.messageTitle}>{title}</Text>
-      <Text style={styles.messageBody}>{body}</Text>
+    <View className="flex-1 items-center justify-center gap-2.5 bg-background p-8">
+      <Text className="text-center text-lg font-bold">{title}</Text>
+      <Text className="text-center text-[15px] text-muted-foreground">{body}</Text>
       {action}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  hidden: { display: "none" },
-  screen: { flex: 1, backgroundColor: color.background },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 32, backgroundColor: color.background },
-  header: { flexDirection: "row", alignItems: "baseline", gap: 8, backgroundColor: color.yellow, paddingHorizontal: 16, paddingVertical: 12 },
-  wordmark: { fontSize: 22, fontWeight: "800", letterSpacing: -1, color: color.ink },
-  product: { fontSize: 14, fontWeight: "700", color: color.ink },
-  email: { flex: 1, textAlign: "right", fontSize: 12, color: color.ink, opacity: 0.7 },
-  signOut: { fontSize: 13, fontWeight: "700", color: color.ink, textDecorationLine: "underline" },
-  tabs: { flexDirection: "row", borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background },
-  tab: { flex: 1, alignItems: "center", gap: 2, paddingTop: 8, paddingBottom: 6 },
-  tabPill: { width: 56, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 },
-  tabPillOn: { backgroundColor: color.yellow },
-  tabGlyph: { fontSize: 18 },
-  tabLabel: { fontSize: 12, fontWeight: "600", color: color.muted },
-  tabLabelOn: { color: color.text },
-  badge: { position: "absolute", top: -4, right: -6, minWidth: 20, height: 20, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: color.ink, paddingHorizontal: 5 },
-  badgeText: { fontSize: 11, fontWeight: "700", color: color.white },
-  messageTitle: { fontSize: 18, fontWeight: "700", color: color.text, textAlign: "center" },
-  messageBody: { fontSize: 15, color: color.muted, textAlign: "center" },
-});

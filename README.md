@@ -12,6 +12,7 @@ The scout's capture app for Android and iPhone, built with Expo (React Native). 
 
 ## How it fits together
 
+- `src/components/ui/`: the building blocks (button, input, card, badge and so on), written the shadcn way: Tailwind class names through NativeWind, with variants. Colours and sizes live in `tailwind.config.js`.
 - `App.tsx`: sign-in gate, header, and the two tabs (Capture, My entries).
 - `src/screens/Capture.tsx`: one question per screen (photo, name, shop, price, check), then a saved screen. After the photo, the item name is filled in by the dashboard
   (`POST /api/mobile/scout-photo`, signed with the scout's own token).

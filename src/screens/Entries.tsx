@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
-import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { FlatList, RefreshControl, View } from "react-native";
 
+import { Alert } from "../components/ui/alert";
+import { Badge, type BadgeProps } from "../components/ui/badge";
+import { Card, CardContent } from "../components/ui/card";
+import { Text } from "../components/ui/text";
 import type { Vendor } from "../lib/catalog";
 import { useQueue } from "../lib/queue";
 import { supabase } from "../lib/supabase";
-import { color, radius } from "../theme";
+import { color } from "../theme";
 
 type Verdict = "BUY" | "NEGOTIATE" | "TEST" | "SKIP";
 type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string };
 
-const VERDICT: Record<Verdict, { label: string; background: string; text: string }> = {
-  BUY: { label: "Buy", background: color.success, text: color.white },
-  NEGOTIATE: { label: "Negotiate", background: color.yellow, text: color.ink },
-  TEST: { label: "Test", background: color.ink, text: color.white },
-  SKIP: { label: "Skip", background: color.dangerSoft, text: color.danger },
+const VERDICT: Record<Verdict, { label: string; variant?: BadgeProps["variant"]; className?: string; text?: string }> = {
+  BUY: { label: "Buy", className: "bg-success", text: "text-success-foreground" },
+  NEGOTIATE: { label: "Negotiate", variant: "default" },
+  TEST: { label: "Test", className: "bg-foreground", text: "text-background" },
+  SKIP: { label: "Skip", variant: "destructive" },
 };
 
 function when(iso: string): string {
@@ -74,51 +78,41 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
     <FlatList
       data={entries ?? []}
       keyExtractor={(entry) => entry.id}
-      contentContainerStyle={styles.body}
+      contentContainerClassName="gap-2.5 p-4 pb-6"
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={color.ink} />}
       ListHeaderComponent={
-        <View style={styles.head}>
-          <Text style={styles.title}>My entries</Text>
-          <Text style={styles.sub}>{queue.pending > 0 ? `${queue.pending} still on this phone, waiting to upload.` : "Everything you captured is uploaded."}</Text>
-          {problem && <Text style={styles.problem}>{problem}</Text>}
+        <View className="mb-1.5 gap-1">
+          <Text className="text-xl font-bold">My entries</Text>
+          <Text className="text-sm text-muted-foreground">{queue.pending > 0 ? `${queue.pending} still on this phone, waiting to upload.` : "Everything you captured is uploaded."}</Text>
+          {problem && (
+            <Alert className="mt-2 p-3">
+              <Text className="text-sm">{problem}</Text>
+            </Alert>
+          )}
         </View>
       }
-      ListEmptyComponent={entries && !problem ? <Text style={styles.empty}>Nothing uploaded yet. Your captures show here with the buying verdict.</Text> : undefined}
+      ListEmptyComponent={entries && !problem ? <Text className="rounded-card border border-dashed border-border p-7 text-center text-sm text-muted-foreground">Nothing uploaded yet. Your captures show here with the buying verdict.</Text> : undefined}
       renderItem={({ item }) => {
         const verdict = item.verdict ? VERDICT[item.verdict] : null;
         const vendor = item.vendorId ? vendorName.get(item.vendorId) : undefined;
         return (
-          <View style={styles.card}>
-            <View style={styles.cardTop}>
-              <Text style={styles.item}>{item.item}</Text>
-              <View style={[styles.chip, { backgroundColor: verdict ? verdict.background : color.surface }]}>
-                <Text style={[styles.chipText, { color: verdict ? verdict.text : color.muted }]}>{verdict ? verdict.label : "Waiting"}</Text>
+          <Card>
+            <CardContent>
+              <View className="flex-row items-start gap-2.5">
+                <Text className="flex-1 font-semibold">{item.item}</Text>
+                <Badge variant={verdict ? verdict.variant : "secondary"} className={verdict?.className}>
+                  <Text className={verdict?.text}>{verdict ? verdict.label : "Waiting"}</Text>
+                </Badge>
               </View>
-            </View>
-            <Text style={styles.meta}>
-              {item.price != null ? rupees(item.price) : "No price"}
-              {vendor ? ` · ${vendor}` : ""} · {when(item.at)}
-            </Text>
-            {item.reason ? <Text style={styles.reason}>{item.reason}</Text> : null}
-          </View>
+              <Text className="text-sm text-muted-foreground">
+                {item.price != null ? rupees(item.price) : "No price"}
+                {vendor ? ` · ${vendor}` : ""} · {when(item.at)}
+              </Text>
+              {item.reason ? <Text className="text-sm">{item.reason}</Text> : null}
+            </CardContent>
+          </Card>
         );
       }}
     />
   );
 }
-
-const styles = StyleSheet.create({
-  body: { gap: 10, padding: 16, paddingBottom: 24 },
-  head: { gap: 4, marginBottom: 6 },
-  title: { fontSize: 20, fontWeight: "700", color: color.text },
-  sub: { fontSize: 14, color: color.muted },
-  problem: { marginTop: 8, borderRadius: radius.field, backgroundColor: color.surface, padding: 12, fontSize: 14, color: color.muted },
-  empty: { borderWidth: 1, borderStyle: "dashed", borderColor: color.border, borderRadius: radius.card, padding: 28, textAlign: "center", fontSize: 14, color: color.muted },
-  card: { gap: 6, borderWidth: 1, borderColor: color.border, borderRadius: radius.card, padding: 14 },
-  cardTop: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  item: { flex: 1, fontSize: 16, fontWeight: "600", color: color.text },
-  chip: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
-  chipText: { fontSize: 12, fontWeight: "700" },
-  meta: { fontSize: 14, color: color.muted },
-  reason: { fontSize: 14, color: color.text },
-});

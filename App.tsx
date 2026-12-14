@@ -74,15 +74,20 @@ function Home({ userId, email }: { userId: string; email: string }) {
     };
   }, [userId, queue.online]);
 
+  const [leaving, setLeaving] = useState(false);
   const signOut = async () => {
-    const waiting = await pendingCount();
+    if (leaving) return;
+    setLeaving(true);
+    const waiting = await pendingCount().catch(() => 0);
     Alert.alert(
       "Sign out?",
       waiting > 0 ? `${waiting} ${waiting === 1 ? "entry is" : "entries are"} not uploaded yet. They stay on this phone and upload the next time you sign in.` : undefined,
       [
-        { text: "Cancel", style: "cancel" },
-        { text: "Sign out", style: "destructive", onPress: () => void supabase.auth.signOut({ scope: "local" }) },
+        { text: "Cancel", style: "cancel", onPress: () => setLeaving(false) },
+        // The spinner stays until the sign-in screen takes over. It stops only if signing out fails.
+        { text: "Sign out", style: "destructive", onPress: () => void supabase.auth.signOut({ scope: "local" }).then(({ error }) => { if (error) setLeaving(false); }, () => setLeaving(false)) },
       ],
+      { onDismiss: () => setLeaving(false) },
     );
   };
 
@@ -92,13 +97,13 @@ function Home({ userId, email }: { userId: string; email: string }) {
         <Text style={styles.wordmark}>zaroori</Text>
         <Text style={styles.product}>Scout</Text>
         <Text numberOfLines={1} style={styles.email}>{email}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Sign out" hitSlop={10} onPress={() => void signOut()}>
-          <Text style={styles.signOut}>Sign out</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Sign out" accessibilityState={{ busy: leaving, disabled: leaving }} disabled={leaving} hitSlop={10} onPress={() => void signOut()}>
+          {leaving ? <ActivityIndicator size="small" color={color.muted} /> : <Text style={styles.signOut}>Sign out</Text>}
         </Pressable>
       </View>
 
       {allowed === false ? (
-        <Message title="This account cannot scout" body="Ask the owner to give your role the scout permission, then open the app again." action={<Button label="Sign out" variant="outline" onPress={() => void signOut()} />} />
+        <Message title="This account cannot scout" body="Ask the owner to give your role the scout permission, then open the app again." action={<Button label="Sign out" variant="outline" busy={leaving} onPress={() => void signOut()} />} />
       ) : (
         <>
           {/* Both tabs stay mounted, so a half-filled capture is not lost when the scout looks at the list. */}

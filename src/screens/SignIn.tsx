@@ -2,7 +2,7 @@ import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { Button, Field, Input } from "../components/ui";
+import { Button, Field, Input, PasswordInput } from "../components/ui";
 import { supabase } from "../lib/supabase";
 import { color } from "../theme";
 
@@ -36,10 +36,10 @@ export function SignIn() {
           </View>
           <Text style={styles.lead}>Sign in with the account the owner gave you.</Text>
           <Field label="Email">
-            <Input value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="email" />
+            <Input value={email} onChangeText={setEmail} editable={!busy} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="email" />
           </Field>
           <Field label="Password">
-            <Input value={password} onChangeText={setPassword} secureTextEntry textContentType="password" autoComplete="current-password" onSubmitEditing={signIn} returnKeyType="go" />
+            <PasswordInput value={password} onChangeText={setPassword} textContentType="password" autoComplete="current-password" onSubmitEditing={signIn} returnKeyType="go" />
           </Field>
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
           <Button label={busy ? "Signing in…" : "Sign in"} onPress={signIn} busy={busy} />

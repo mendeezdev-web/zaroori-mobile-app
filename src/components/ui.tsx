@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, type StyleProp, StyleSheet, Text, TextInput, type TextInputProps, View, type ViewStyle } from "react-native";
+import { Eye, EyeOff } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { TOUCH, color, radius } from "../theme";
@@ -46,6 +47,20 @@ export function Field({ label, error, hint, children }: { label: string; error?:
 
 export function Input({ invalid = false, style, ...props }: TextInputProps & { invalid?: boolean }) {
   return <TextInput placeholderTextColor={color.muted} {...props} style={[styles.input, invalid && styles.invalid, style]} />;
+}
+
+/** A password field with an eye button that shows or hides what was typed. */
+export function PasswordInput({ invalid = false, style, ...props }: Omit<TextInputProps, "secureTextEntry"> & { invalid?: boolean }) {
+  const [shown, setShown] = useState(false);
+  const Icon = shown ? EyeOff : Eye;
+  return (
+    <View style={styles.passwordWrap}>
+      <TextInput placeholderTextColor={color.muted} autoCapitalize="none" autoCorrect={false} {...props} secureTextEntry={!shown} style={[styles.input, styles.passwordInput, invalid && styles.invalid, style]} />
+      <Pressable accessibilityRole="button" accessibilityLabel={shown ? "Hide password" : "Show password"} hitSlop={6} onPress={() => setShown((now) => !now)} style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
+        <Icon size={22} color={color.muted} />
+      </Pressable>
+    </View>
+  );
 }
 
 export type Option = { id: string; title: string; detail?: string };
@@ -139,6 +154,9 @@ const styles = StyleSheet.create({
   hint: { fontSize: 14, color: color.muted },
   input: { minHeight: TOUCH, borderWidth: 1, borderColor: color.border, borderRadius: radius.field, paddingHorizontal: 14, fontSize: 16, color: color.text, backgroundColor: color.background },
   invalid: { borderColor: color.danger },
+  passwordWrap: { justifyContent: "center" },
+  passwordInput: { paddingRight: TOUCH },
+  eye: { position: "absolute", right: 0, width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" },
   picker: { flexDirection: "row", alignItems: "center", gap: 8 },
   pickerText: { flex: 1, fontSize: 16, color: color.text },
   placeholder: { color: color.muted },

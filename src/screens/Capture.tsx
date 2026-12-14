@@ -54,7 +54,9 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedName, setSavedName] = useState("");
   const [saving, setSaving] = useState(false);
-  const [opening, setOpening] = useState(false);
+  // Which way a photo is being fetched right now, so the button that was pressed is the one that spins.
+  const [source, setSource] = useState<"camera" | "gallery" | null>(null);
+  const opening = source !== null;
   // How the name got there: being read from the photo, filled in from it, or left to the scout (with why).
   const [reading, setReading] = useState(false);
   const [filled, setFilled] = useState(false);
@@ -113,7 +115,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
 
   const pick = async (from: "camera" | "gallery") => {
     setErrors({});
-    setOpening(true);
+    setSource(from);
     try {
       const result = await (from === "camera" ? takePhoto() : choosePhoto());
       if ("denied" in result) return setErrors({ photo: "denied" });
@@ -129,7 +131,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
     } catch {
       setErrors({ photo: "The photo could not be opened. Try again." });
     } finally {
-      setOpening(false);
+      setSource(null);
     }
   };
 
@@ -259,7 +261,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
             ) : errors.photo ? (
               <Text accessibilityRole="alert" style={styles.error}>{errors.photo}</Text>
             ) : null}
-            <Button label="Use a photo already on this phone" variant="ghost" disabled={opening} onPress={() => void pick("gallery")} />
+            <Button label="Use a photo already on this phone" variant="ghost" disabled={opening} busy={source === "gallery"} onPress={() => void pick("gallery")} />
 
             <View style={styles.queue}>
               <View style={[styles.dot, { backgroundColor: queue.online ? color.success : color.warning }]} />
@@ -428,7 +430,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
               {queue.pending === 0 ? "It is uploaded. The office can see it now." : queue.online ? "It is uploading to the office now. You do not need to wait." : "No signal right now. It is safe on this phone and uploads by itself later."}
             </Text>
             <View style={styles.doneActions}>
-              <Button label="📷  Scout another item" busy={opening} onPress={another} style={styles.tall} />
+              <Button label="📷  Scout another item" disabled={opening} busy={source === "camera"} onPress={another} style={styles.tall} />
               {shop && <Text style={styles.doneShop}>Still at {shop.name}. You can change the shop on the way.</Text>}
               <Button label="See my entries" variant="outline" onPress={onSeeEntries} />
             </View>
@@ -442,7 +444,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
           {step === "check" ? (
             <Button label={saving ? "Saving…" : "Save item"} busy={saving} onPress={() => void save()} style={[styles.flex, styles.tall]} />
           ) : step === "photo" && !photo ? (
-            <Button label="📷  Open the camera" busy={opening} onPress={() => void pick("camera")} style={[styles.flex, styles.tall]} />
+            <Button label="📷  Open the camera" disabled={opening} busy={source === "camera"} onPress={() => void pick("camera")} style={[styles.flex, styles.tall]} />
           ) : (
             <Button label={fixing ? "Done" : "Next"} onPress={next} style={[styles.flex, styles.tall]} />
           )}

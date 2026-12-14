@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Zaroori Scout",
+    "slug": "zaroori-scout",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.zaroori.scout",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#17171B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.zaroori.scout"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "zaroori-scout",
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Zaroori Scout uses the camera to photograph items you find in the market.",
+          "photosPermission": "Zaroori Scout lets you pick an item photo you already took.",
+          "microphonePermission": false
+        }
+      ]
+    ]
+  }
+}

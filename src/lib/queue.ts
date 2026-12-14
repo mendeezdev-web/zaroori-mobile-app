@@ -13,6 +13,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
+import { DASHBOARD_URL } from "./config";
 import { supabase } from "./supabase";
 
 export type QueuedEntry = {
@@ -135,6 +136,20 @@ async function upload(entry: QueuedEntry): Promise<void> {
     { onConflict: "client_id", ignoreDuplicates: true },
   );
   if (row.error) throw new Error(row.error.message);
+  void tellServer(entry.client_id);
+}
+
+/** Asks the dashboard to judge the item and draft its product. Nothing waits for it: the item is saved either way. */
+async function tellServer(clientId: string): Promise<void> {
+  if (!DASHBOARD_URL) return;
+  try {
+    const session = await supabase.auth.getSession();
+    const token = session.data.session?.access_token;
+    if (!token) return;
+    await fetch(`${DASHBOARD_URL}/api/mobile/scout-saved`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ client_id: clientId }) });
+  } catch {
+    // The office can still press Analyze on the feed.
+  }
 }
 
 /** Uploads everything that can go now. Only one run at a time. */

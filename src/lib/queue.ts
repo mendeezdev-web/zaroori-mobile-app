@@ -25,6 +25,8 @@ export type QueuedEntry = {
   vendor_id: string;
   quoted_price: number | null;
   notes: string | null;
+  /** Pieces the scout bought. Missing on items queued before this was asked. */
+  stock_qty?: number | null;
   /** When the scout took it (phone clock), ISO. */
   captured_at: string;
   /** Where the photo sits on this phone until it is uploaded. */
@@ -35,7 +37,7 @@ export type QueuedEntry = {
   last_error: string | null;
 };
 
-export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes">;
+export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes" | "stock_qty">;
 export type QueueStatus = { pending: number; failing: number; syncing: boolean; online: boolean; lastError: string | null };
 
 const KEY = "scout-queue-v1";
@@ -122,8 +124,7 @@ async function upload(entry: QueuedEntry): Promise<void> {
   const sent = await supabase.storage.from(PHOTO_BUCKET).upload(path, await file.arrayBuffer(), { contentType: "image/jpeg", upsert: false });
   if (sent.error && !alreadyExists(sent.error as { message?: string; statusCode?: string })) throw new Error(sent.error.message);
 
-  const row = await supabase.from("scout_entries").upsert(
-    {
+  const values: Record<string, string | number | null> = {
       client_id: entry.client_id,
       photo_path: path,
       item_name: entry.item_name,
@@ -132,9 +133,12 @@ async function upload(entry: QueuedEntry): Promise<void> {
       quoted_price: entry.quoted_price,
       notes: entry.notes,
       captured_at: entry.captured_at,
-    },
-    { onConflict: "client_id", ignoreDuplicates: true },
-  );
+  };
+  const options = { onConflict: "client_id", ignoreDuplicates: true };
+  // Stock is left out when nothing was bought, so such an item saves on a database that has no stock column yet.
+  let row = await supabase.from("scout_entries").upsert(entry.stock_qty ? { ...values, stock_qty: entry.stock_qty } : values, options);
+  // The database has not had the stock update yet. The item is saved without its stock, not lost.
+  if (row.error && entry.stock_qty && /stock_qty/.test(row.error.message)) row = await supabase.from("scout_entries").upsert(values, options);
   if (row.error) throw new Error(row.error.message);
   void tellServer(entry.client_id);
 }

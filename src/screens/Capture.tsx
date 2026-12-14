@@ -37,6 +37,15 @@ function rupees(amount: number): string {
 }
 
 /** Reads the price box. Empty means the seller gave no price. */
+/** Pieces bought, typed as digits. Empty means nothing was bought. */
+function readStock(text: string): { pieces: number | null; problem?: string } {
+  if (text.trim() === "") return { pieces: null };
+  const pieces = Number(text);
+  if (!Number.isInteger(pieces) || pieces < 1) return { pieces: null, problem: "Type how many pieces, like 24. Leave it empty if you bought none." };
+  if (pieces > 100_000) return { pieces: null, problem: "That is too many pieces. Check the number." };
+  return { pieces };
+}
+
 function readPrice(text: string): { amount: number | null; problem?: string } {
   if (text.trim() === "") return { amount: null };
   const amount = Number(text.replace(/,/g, ""));
@@ -61,6 +70,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const [skuPicked, setSkuPicked] = useState(false);
   const [price, setPrice] = useState("");
   const [notes, setNotes] = useState("");
+  const [stock, setStock] = useState("");
   const [shopSearch, setShopSearch] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedName, setSavedName] = useState("");
@@ -162,6 +172,8 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
       const problem = readPrice(price).problem;
       if (problem) found.price = problem;
       if (notes.trim().length > 2000) found.notes = "That note is too long. Make it shorter.";
+      const stockProblem = readStock(stock).problem;
+      if (stockProblem) found.stock = stockProblem;
       return Object.keys(found).length > 0 ? found : null;
     }
     return null;
@@ -193,7 +205,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
     setSaving(true);
     try {
       const name = itemName.trim();
-      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: readPrice(price).amount, notes: notes.trim() || null }, photo.uri, userId);
+      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: readPrice(price).amount, notes: notes.trim() || null, stock_qty: readStock(stock).pieces }, photo.uri, userId);
       readRun.current += 1;
       setReading(false);
       setFilled(false);
@@ -204,6 +216,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
       setSkuPicked(false);
       setPrice("");
       setNotes("");
+      setStock("");
       setShopSearch("");
       // The shop stays picked: scouts usually capture several items at one stall.
       setSavedName(name);
@@ -419,6 +432,21 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
               <Text>The seller did not give a price</Text>
             </Button>
             <View className="mt-2 gap-2">
+              <Label className="text-[15px]">How many pieces did you buy? You can skip this.</Label>
+              <Input
+                accessibilityLabel="Pieces bought"
+                value={stock}
+                onChangeText={(text) => {
+                  setStock(text.replace(/[^0-9]/g, "").slice(0, 6));
+                  if (errors.stock) setErrors({});
+                }}
+                keyboardType="number-pad"
+                placeholder="0"
+                invalid={Boolean(errors.stock)}
+              />
+              {errors.stock ? <Text accessibilityRole="alert" className={ERROR}>{errors.stock}</Text> : <Text className="text-sm text-muted-foreground">{"These pieces are added to the product's stock."}</Text>}
+            </View>
+            <View className="mt-2 gap-2">
               <Label className="text-[15px]">Anything else the seller said? You can skip this.</Label>
               <Input accessibilityLabel="Note" value={notes} onChangeText={setNotes} multiline placeholder="Smallest order, colours, delivery time" invalid={Boolean(errors.notes)} className="min-h-[88px] pt-3" textAlignVertical="top" />
               {errors.notes && <Text accessibilityRole="alert" className={ERROR}>{errors.notes}</Text>}
@@ -438,6 +466,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
               <Line label="Item" value={itemName.trim()} onPress={() => fix("name")} />
               <Line label="Shop" value={shop ? `${shop.name}${shop.market ? ` · ${shop.market}` : ""}` : "Not picked"} onPress={() => fix("shop")} />
               <Line label="Price" value={readPrice(price).amount != null ? rupees(readPrice(price).amount!) : "No price given"} onPress={() => fix("price")} />
+              <Line label="Bought" value={readStock(stock).pieces != null ? `${readStock(stock).pieces} pieces` : "None bought"} faded={readStock(stock).pieces == null} onPress={() => fix("price")} />
               <Line label="Note" value={notes.trim() || "No note"} faded={!notes.trim()} onPress={() => fix("price")} last />
             </Card>
             {catalog.skus.length > 0 && (

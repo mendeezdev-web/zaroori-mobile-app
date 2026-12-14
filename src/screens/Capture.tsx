@@ -10,6 +10,7 @@ import { Label } from "../components/ui/label";
 import { PickerField } from "../components/ui/picker-field";
 import { Text } from "../components/ui/text";
 import type { Catalog } from "../lib/catalog";
+import { closestProduct } from "../lib/match";
 import { nameFromPhoto } from "../lib/naming";
 import { type Photo, choosePhoto, takePhoto } from "../lib/photo";
 import { enqueue, retryNow, useQueue } from "../lib/queue";
@@ -56,6 +57,8 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const [itemName, setItemName] = useState("");
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [skuId, setSkuId] = useState<string | null>(null);
+  // True once the scout has chosen in the product list themselves. Until then the match is worked out for them.
+  const [skuPicked, setSkuPicked] = useState(false);
   const [price, setPrice] = useState("");
   const [notes, setNotes] = useState("");
   const [shopSearch, setShopSearch] = useState("");
@@ -74,7 +77,9 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
 
   // A shop the office has since removed no longer counts as picked.
   const shop = catalog.vendors.find((vendor) => vendor.id === vendorId) ?? null;
-  const product = catalog.skus.find((sku) => sku.id === skuId) ?? null;
+  // The photo reader's match comes first. Without one, the item's name is compared with our product names.
+  const product = catalog.skus.find((sku) => sku.id === skuId) ?? (skuPicked ? null : closestProduct(itemName, catalog.skus));
+  const productFound = product !== null && !skuPicked;
   const index = step === "done" ? ORDER.length : ORDER.indexOf(step);
 
   const goTo = (next: Step) => {
@@ -132,6 +137,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
       setPhoto(result.photo);
       setItemName("");
       setSkuId(null);
+      setSkuPicked(false);
       void readName(result.photo.base64);
       // A new photo means a new name, so the name is asked again even when fixing from the check screen.
       goTo("name");
@@ -195,6 +201,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
       setPhoto(null);
       setItemName("");
       setSkuId(null);
+      setSkuPicked(false);
       setPrice("");
       setNotes("");
       setShopSearch("");
@@ -435,13 +442,16 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
             </Card>
             {catalog.skus.length > 0 && (
               <View className="mt-2 gap-2">
-                <Label className="text-[15px]">Same as a product we already sell? You can skip this.</Label>
+                <Label className="text-[15px]">{productFound ? "We matched this to a product we already sell. Change it if that is wrong." : skuPicked ? "Same as a product we already sell?" : "We found no match among the products we sell. Pick one if you know it."}</Label>
                 <PickerField
                   title="Our products"
                   placeholder="Not one of ours, or not sure"
                   noneLabel="Not one of ours, or not sure"
                   value={product?.id ?? null}
-                  onChange={setSkuId}
+                  onChange={(id) => {
+                    setSkuId(id);
+                    setSkuPicked(true);
+                  }}
                   options={catalog.skus.map((sku) => ({ id: sku.id, title: sku.name, detail: sku.code }))}
                 />
               </View>

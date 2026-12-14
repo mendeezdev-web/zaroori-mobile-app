@@ -255,7 +255,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
             >
               {photo ? (
                 <>
-                  <Image source={{ uri: photo.uri }} className="absolute inset-0 h-full w-full" resizeMode="cover" />
+                  <Image source={{ uri: photo.uri }} className="absolute inset-0 h-full w-full" resizeMode="contain" />
                   <View className={RETAKE}><Text className="text-sm font-semibold text-background">Take it again</Text></View>
                 </>
               ) : opening ? (
@@ -302,7 +302,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
 
         {step === "name" && (
           <>
-            {photo && <Image source={{ uri: photo.uri }} className="aspect-video w-full rounded-card bg-muted" resizeMode="cover" accessibilityIgnoresInvertColors />}
+            {photo && <Image source={{ uri: photo.uri }} className="aspect-video w-full rounded-card bg-muted" resizeMode="contain" accessibilityIgnoresInvertColors />}
             <Input
               accessibilityLabel="Item name"
               value={itemName}
@@ -424,7 +424,7 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
             <Card className="overflow-hidden">
               {photo && (
                 <Pressable accessibilityRole="button" accessibilityLabel="Change the photo" onPress={() => fix("photo")}>
-                  <Image source={{ uri: photo.uri }} className="aspect-video w-full bg-muted" resizeMode="cover" />
+                  <Image source={{ uri: photo.uri }} className="aspect-video w-full bg-muted" resizeMode="contain" />
                   <View className={RETAKE}><Text className="text-sm font-semibold text-background">Change photo</Text></View>
                 </Pressable>
               )}

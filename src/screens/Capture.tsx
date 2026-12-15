@@ -16,6 +16,7 @@ import { nameFromPhoto } from "../lib/naming";
 import { type Photo, choosePhoto, takePhoto } from "../lib/photo";
 import { enqueue, retryNow, useQueue } from "../lib/queue";
 import { addShop } from "../lib/shops";
+import { MAX_CARTON, PRICE_UNITS, type PriceUnit, type QuotedAs, UNIT_LABEL, describeQuotedAs, money, perPiece, unitSize, unitWords } from "../lib/units";
 import { type LiveVerdict, type Verdict, verdictFor } from "../lib/verdict";
 import { cn } from "../lib/utils";
 import { color } from "../theme";
@@ -28,24 +29,21 @@ const QUESTION: Record<(typeof ORDER)[number], { title: string; help: string }> 
   photo: { title: "Take a photo of the item", help: "One clear photo. Fill the picture with the item." },
   name: { title: "What is this item?", help: "Use the name the seller uses." },
   shop: { title: "Which shop is it from?", help: "Tap the shop you are standing at." },
-  price: { title: "What price did the seller say?", help: "In rupees. Numbers only." },
+  price: { title: "What price did the seller say?", help: "In rupees. Pick what the price is for: one piece, a dozen or a carton." },
   check: { title: "Check, then save", help: "Tap a line to fix it." },
 };
 
 /** Longest list of shops drawn at once. Past this the scout searches, which is faster than scrolling anyway. */
 const SHOPS_SHOWN = 40;
 
-function rupees(amount: number): string {
-  return `Rs ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
-}
-
-/** Pieces bought, typed as digits. Empty means nothing was bought. */
-function readStock(text: string): { pieces: number | null; problem?: string } {
-  if (text.trim() === "") return { pieces: null };
-  const pieces = Number(text);
-  if (!Number.isInteger(pieces) || pieces < 1) return { pieces: null, problem: "Type how many pieces, like 24. Leave it empty if you bought none." };
-  if (pieces > 100_000) return { pieces: null, problem: "That is too many pieces. Check the number." };
-  return { pieces };
+/** How many were bought, typed as digits in the price's unit. Empty means nothing was bought. */
+function readStock(text: string, unit: PriceUnit, size: number | null): { count: number | null; pieces: number | null; problem?: string } {
+  if (text.trim() === "") return { count: null, pieces: null };
+  const count = Number(text);
+  if (!Number.isInteger(count) || count < 1) return { count: null, pieces: null, problem: `Type how many ${unitWords(unit, 2)}, like ${unit === "piece" ? 24 : 5}. Leave it empty if you bought none.` };
+  if (size == null) return { count, pieces: null };
+  if (count * size > 100_000) return { count, pieces: null, problem: "That is too many pieces. Check the number." };
+  return { count, pieces: count * size };
 }
 
 /** Reads the price box. Empty means the seller gave no price. */
@@ -77,6 +75,9 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
   const [price, setPrice] = useState("");
   const [notes, setNotes] = useState("");
   const [stock, setStock] = useState("");
+  // What the price is for. Kept from item to item, since one stall usually sells the same way.
+  const [unit, setUnit] = useState<PriceUnit>("piece");
+  const [cartonSize, setCartonSize] = useState("");
   const [shopSearch, setShopSearch] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedName, setSavedName] = useState("");
@@ -105,8 +106,13 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
   const index = step === "done" ? ORDER.length : ORDER.indexOf(step);
 
   // What the item would be saved with. The verdict is asked again whenever any of it changes.
-  const quoted = readPrice(price).amount;
-  const question = { item_name: itemName.trim(), sku_id: product?.id ?? null, vendor_id: shop?.id ?? null, quoted_price: quoted, notes: notes.trim() || null };
+  // The typed price is for one unit. What is saved and judged is the price of one piece.
+  const size = unitSize(unit, cartonSize);
+  const typed = readPrice(price).amount;
+  const quoted = typed != null && size != null ? perPiece(typed, size) : null;
+  const quotedAs: QuotedAs | null = unit !== "piece" && typed != null && size != null ? { unit, size, price: typed } : null;
+  const bought = readStock(stock, unit, size);
+  const question = { item_name: itemName.trim(), sku_id: product?.id ?? null, vendor_id: shop?.id ?? null, quoted_price: quoted, notes: notes.trim() || null, quoted_as: quotedAs };
   const questionKey = JSON.stringify(question);
   const questionRef = useRef(question);
   useEffect(() => {
@@ -217,8 +223,10 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
       const problem = readPrice(price).problem;
       if (problem) found.price = problem;
       if (notes.trim().length > 2000) found.notes = "That note is too long. Make it shorter.";
-      const stockProblem = readStock(stock).problem;
+      const stockProblem = bought.problem;
       if (stockProblem) found.stock = stockProblem;
+      if (unit === "carton" && size == null && (price.trim() !== "" || stock.trim() !== "")) found.carton = `Type how many pieces are in one carton, like 48. Up to ${MAX_CARTON.toLocaleString("en-US")}.`;
+      else if (typed != null && quoted != null && quoted < 0.01) found.price = "That is less than one paisa a piece. Check the price.";
       return Object.keys(found).length > 0 ? found : null;
     }
     return null;
@@ -251,7 +259,7 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
     try {
       const name = itemName.trim();
       const seen = currentVerdict?.status === "ok" ? { verdict: currentVerdict.live.verdict, reason: currentVerdict.live.reason, seal: currentVerdict.live.seal } : null;
-      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: readPrice(price).amount, notes: notes.trim() || null, stock_qty: readStock(stock).pieces, seen }, photo.uri, userId);
+      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: quoted, notes: notes.trim() || null, stock_qty: bought.pieces, seen, quoted_as: quotedAs }, photo.uri, userId);
       readRun.current += 1;
       verdictRun.current += 1;
       setVerdict(null);
@@ -541,6 +549,42 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
                 <Text>{shopNote}</Text>
               </Alert>
             )}
+            <View className="flex-row gap-2" accessibilityRole="radiogroup" accessibilityLabel="The price is for">
+              {PRICE_UNITS.map((each) => {
+                const chosen = each === unit;
+                return (
+                  <Pressable
+                    key={each}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: chosen }}
+                    onPress={() => {
+                      setUnit(each);
+                      setErrors({});
+                    }}
+                    className={cn("min-h-touch flex-1 items-center justify-center rounded-field border-2", chosen ? "border-foreground bg-primary" : "border-border")}
+                  >
+                    <Text className={cn("text-base", chosen ? "font-extrabold" : "font-semibold text-muted-foreground")}>{UNIT_LABEL[each]}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {unit === "carton" && (
+              <View className="gap-2">
+                <Label className="text-[15px]">Pieces in one carton</Label>
+                <Input
+                  accessibilityLabel="Pieces in one carton"
+                  value={cartonSize}
+                  onChangeText={(text) => {
+                    setCartonSize(text.replace(/[^0-9]/g, "").slice(0, 5));
+                    if (errors.carton) setErrors({});
+                  }}
+                  keyboardType="number-pad"
+                  placeholder="For example: 48"
+                  invalid={Boolean(errors.carton)}
+                />
+                {errors.carton && <Text accessibilityRole="alert" className={ERROR}>{errors.carton}</Text>}
+              </View>
+            )}
             <View className={cn("min-h-[76px] flex-row items-center gap-2.5 rounded-card border px-[18px]", errors.price ? "border-destructive" : "border-input")}>
               <Text className="text-2xl font-bold text-muted-foreground">Rs</Text>
               <TextInput
@@ -556,8 +600,13 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
                 returnKeyType="done"
                 className="min-h-touch flex-1 p-0 text-[34px] font-extrabold text-foreground"
               />
+              {unit !== "piece" && <Text className="text-lg font-bold text-muted-foreground">a {unit}</Text>}
             </View>
-            {errors.price && <Text accessibilityRole="alert" className={ERROR}>{errors.price}</Text>}
+            {errors.price ? (
+              <Text accessibilityRole="alert" className={ERROR}>{errors.price}</Text>
+            ) : quotedAs && quoted != null ? (
+              <Text className="text-[17px] font-semibold">That is {money(quoted)} for one piece.</Text>
+            ) : null}
             <Button
               variant="outline"
               onPress={() => {
@@ -569,9 +618,9 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
               <Text>The seller did not give a price</Text>
             </Button>
             <View className="mt-2 gap-2">
-              <Label className="text-[15px]">How many pieces did you buy? You can skip this.</Label>
+              <Label className="text-[15px]">How many {unitWords(unit, 2)} did you buy? You can skip this.</Label>
               <Input
-                accessibilityLabel="Pieces bought"
+                accessibilityLabel="How many bought"
                 value={stock}
                 onChangeText={(text) => {
                   setStock(text.replace(/[^0-9]/g, "").slice(0, 6));
@@ -581,7 +630,11 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
                 placeholder="0"
                 invalid={Boolean(errors.stock)}
               />
-              {errors.stock ? <Text accessibilityRole="alert" className={ERROR}>{errors.stock}</Text> : <Text className="text-sm text-muted-foreground">{"These pieces are added to the product's stock."}</Text>}
+              {errors.stock ? (
+                <Text accessibilityRole="alert" className={ERROR}>{errors.stock}</Text>
+              ) : (
+                <Text className="text-sm text-muted-foreground">{unit !== "piece" && bought.pieces != null ? `That is ${bought.pieces.toLocaleString("en-US")} pieces. ` : ""}{"The pieces are added to the product's stock."}</Text>
+              )}
             </View>
             <View className="mt-2 gap-2">
               <Label className="text-[15px]">Anything else the seller said? You can skip this.</Label>
@@ -598,6 +651,8 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
               online={queue.online}
               quoted={quoted}
               ourProduct={product !== null}
+              unit={unit}
+              size={size}
               onRetry={() => void askVerdict()}
               onNewPrice={() => fix("price")}
             />
@@ -610,8 +665,13 @@ export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: 
               )}
               <Line label="Item" value={itemName.trim()} onPress={() => fix("name")} />
               <Line label="Shop" value={shop ? `${shop.name}${shop.market ? ` · ${shop.market}` : ""}` : "Not picked"} onPress={() => fix("shop")} />
-              <Line label="Price" value={readPrice(price).amount != null ? rupees(readPrice(price).amount!) : "No price given"} onPress={() => fix("price")} />
-              <Line label="Bought" value={readStock(stock).pieces != null ? `${readStock(stock).pieces} pieces` : "None bought"} faded={readStock(stock).pieces == null} onPress={() => fix("price")} />
+              <Line label="Price" value={quoted == null ? "No price given" : quotedAs ? `${describeQuotedAs(quotedAs)} · ${money(quoted)} each` : money(quoted)} onPress={() => fix("price")} />
+              <Line
+                label="Bought"
+                value={bought.pieces == null ? "None bought" : unit === "piece" ? `${bought.pieces.toLocaleString("en-US")} pieces` : `${bought.count} ${unitWords(unit, bought.count ?? 0)} · ${bought.pieces.toLocaleString("en-US")} pieces`}
+                faded={bought.pieces == null}
+                onPress={() => fix("price")}
+              />
               <Line label="Note" value={notes.trim() || "No note"} faded={!notes.trim()} onPress={() => fix("price")} last />
             </Card>
             {catalog.skus.length > 0 && (
@@ -694,7 +754,25 @@ const VERDICT_LOOK: Record<Verdict, { title: string; box: string; text: string }
  * Whether to buy, shown before saving so the scout can act while still at the stall.
  * Saving never waits for it: with no signal or no answer, the office judges the item after it uploads.
  */
-function VerdictCard({ state, online, quoted, ourProduct, onRetry, onNewPrice }: { state: VerdictState | null; online: boolean; quoted: number | null; ourProduct: boolean; onRetry: () => void; onNewPrice: () => void }) {
+function VerdictCard({
+  state,
+  online,
+  quoted,
+  ourProduct,
+  unit,
+  size,
+  onRetry,
+  onNewPrice,
+}: {
+  state: VerdictState | null;
+  online: boolean;
+  quoted: number | null;
+  ourProduct: boolean;
+  unit: PriceUnit;
+  size: number | null;
+  onRetry: () => void;
+  onNewPrice: () => void;
+}) {
   if (!DASHBOARD_URL) return null;
   if (!online && state?.status !== "ok") {
     return (
@@ -723,10 +801,12 @@ function VerdictCard({ state, online, quoted, ourProduct, onRetry, onNewPrice }:
   }
   const { verdict, reason, ask } = state.live;
   const look = VERDICT_LOOK[verdict];
+  // The ask is per piece. A seller who prices by the dozen or carton is asked in that unit.
+  const target = ask ? (unit !== "piece" && size != null ? `${money(ask.price * size)} a ${unit} (${money(ask.price)} each)` : money(ask.price)) : "";
   const askLine = ask
     ? ourProduct
-      ? `${quoted == null ? "Aim for" : "Ask for"} ${rupees(ask.price)} or less. We sell it at ${rupees(ask.sellAt)}.`
-      : `At ${rupees(ask.price)} or less we can sell it at ${rupees(ask.sellAt)}.`
+      ? `${quoted == null ? "Aim for" : "Ask for"} ${target} or less. We sell one at ${money(ask.sellAt)}.`
+      : `At ${target} or less we can sell one at ${money(ask.sellAt)}.`
     : null;
   const priceButton = quoted == null ? "Add the seller's price" : verdict === "BUY" ? null : "The seller changed the price";
   return (

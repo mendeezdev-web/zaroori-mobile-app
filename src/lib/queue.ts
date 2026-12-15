@@ -16,6 +16,7 @@ import { AppState } from "react-native";
 import { postToDashboard } from "./dashboard";
 import { uploadShops } from "./shops";
 import { supabase } from "./supabase";
+import { type QuotedAs, describeQuotedAs } from "./units";
 import type { SeenVerdict } from "./verdict";
 
 export type QueuedEntry = {
@@ -29,6 +30,8 @@ export type QueuedEntry = {
   notes: string | null;
   /** Pieces the scout bought. Missing on items queued before this was asked. */
   stock_qty?: number | null;
+  /** The seller's price for a dozen or a carton. quoted_price is then that price shared per piece. */
+  quoted_as?: QuotedAs | null;
   /** The verdict the scout was shown at the stall, sealed by the server, so the office keeps the same one. */
   seen?: SeenVerdict | null;
   /** When the scout took it (phone clock), ISO. */
@@ -41,7 +44,7 @@ export type QueuedEntry = {
   last_error: string | null;
 };
 
-export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes" | "stock_qty" | "seen">;
+export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes" | "stock_qty" | "seen" | "quoted_as">;
 export type QueueStatus = { pending: number; failing: number; syncing: boolean; online: boolean; lastError: string | null };
 
 const KEY = "scout-queue-v1";
@@ -139,11 +142,23 @@ async function upload(entry: QueuedEntry): Promise<void> {
       captured_at: entry.captured_at,
   };
   const options = { onConflict: "client_id", ignoreDuplicates: true };
-  // Stock is left out when nothing was bought, so such an item saves on a database that has no stock column yet.
-  let row = await supabase.from("scout_entries").upsert(entry.stock_qty ? { ...values, stock_qty: entry.stock_qty } : values, options);
-  // The database has not had the stock update yet. The item is saved without its stock, not lost.
-  if (row.error && entry.stock_qty && /stock_qty/.test(row.error.message)) row = await supabase.from("scout_entries").upsert(values, options);
-  if (row.error) throw new Error(row.error.message);
+  const quotedAs = entry.quoted_as ?? null;
+  // Stock and units are left out when there are none, so such an item saves on a database that lacks those columns.
+  let stock = Boolean(entry.stock_qty);
+  let units = quotedAs !== null;
+  for (;;) {
+    const row: Record<string, string | number | null> = { ...values };
+    if (stock) row.stock_qty = entry.stock_qty ?? null;
+    if (units && quotedAs) Object.assign(row, { price_unit: quotedAs.unit, unit_size: quotedAs.size, unit_price: quotedAs.price });
+    // Without the units columns, the seller's own price goes in the note so it is not lost.
+    if (!units && quotedAs) row.notes = [entry.notes, `Seller's price: ${describeQuotedAs(quotedAs)}.`].filter(Boolean).join("\n").slice(0, 2000);
+    const saved = await supabase.from("scout_entries").upsert(row, options);
+    if (!saved.error) break;
+    // The database has not had that update yet. The item is saved without it, not lost.
+    if (units && /price_unit|unit_size|unit_price/.test(saved.error.message)) units = false;
+    else if (stock && /stock_qty/.test(saved.error.message)) stock = false;
+    else throw new Error(saved.error.message);
+  }
   // Nothing waits for this: the item is saved either way, and the office can still press Analyze on the feed.
   void postToDashboard("/api/mobile/scout-saved", entry.seen ? { client_id: entry.client_id, seen: entry.seen } : { client_id: entry.client_id }, 120_000);
 }

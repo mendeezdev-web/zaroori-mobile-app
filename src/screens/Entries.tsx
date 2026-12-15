@@ -9,9 +9,10 @@ import type { Vendor } from "../lib/catalog";
 import { useQueue } from "../lib/queue";
 import { supabase } from "../lib/supabase";
 import { color } from "../theme";
+import { type QuotedAs, describeQuotedAs, money } from "../lib/units";
 
 type Verdict = "BUY" | "NEGOTIATE" | "TEST" | "SKIP";
-type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string };
+type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string; quotedAs: QuotedAs | null };
 
 const VERDICT: Record<Verdict, { label: string; variant?: BadgeProps["variant"]; className?: string; text?: string }> = {
   BUY: { label: "Buy", className: "bg-success", text: "text-success-foreground" },
@@ -25,9 +26,6 @@ function when(iso: string): string {
   return `${date.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()]}, ${date.getHours() % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")} ${date.getHours() < 12 ? "am" : "pm"}`;
 }
 
-function rupees(amount: number): string {
-  return `Rs ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
-}
 
 /** The scout's own uploads, newest first, with the buying verdict once the office has run it. */
 export function Entries({ userId, vendors, active }: { userId: string; vendors: Vendor[]; active: boolean }) {
@@ -39,12 +37,13 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from("scout_entries")
-        .select("id, item_name, vendor_id, quoted_price, ai_verdict, ai_reason, captured_at")
-        .eq("created_by", userId)
-        .order("captured_at", { ascending: false })
-        .limit(40);
+      const read = (extra: string) =>
+        supabase.from("scout_entries").select(`id, item_name, vendor_id, quoted_price, ai_verdict, ai_reason, captured_at${extra}`).eq("created_by", userId).order("captured_at", { ascending: false }).limit(40);
+      let result = await read(", price_unit, unit_size, unit_price");
+      // The database has not had the units update yet: the list loads without them.
+      if (result.error && /price_unit|unit_size|unit_price/.test(result.error.message)) result = await read("");
+      const { error } = result;
+      const data = result.data as unknown as Record<string, unknown>[] | null;
       if (error) return setProblem("Could not load your entries. Pull down to try again.");
       setProblem(null);
       setEntries(
@@ -56,6 +55,10 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
           verdict: (row.ai_verdict as Verdict | null) ?? null,
           reason: (row.ai_reason as string | null) ?? null,
           at: row.captured_at as string,
+          quotedAs:
+            (row.price_unit === "dozen" || row.price_unit === "carton") && Number(row.unit_size) >= 2 && Number(row.unit_price) > 0
+              ? { unit: row.price_unit, size: Number(row.unit_size), price: Number(row.unit_price) }
+              : null,
         })),
       );
     } catch {
@@ -105,7 +108,7 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
                 </Badge>
               </View>
               <Text className="text-sm text-muted-foreground">
-                {item.price != null ? rupees(item.price) : "No price"}
+                {item.price == null ? "No price" : item.quotedAs ? `${describeQuotedAs(item.quotedAs)} · ${money(item.price)} each` : money(item.price)}
                 {vendor ? ` · ${vendor}` : ""} · {when(item.at)}
               </Text>
               {item.reason ? <Text className="text-sm">{item.reason}</Text> : null}

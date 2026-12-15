@@ -13,8 +13,10 @@ import { Directory, File, Paths } from "expo-file-system";
 import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
-import { DASHBOARD_URL } from "./config";
+import { postToDashboard } from "./dashboard";
+import { uploadShops } from "./shops";
 import { supabase } from "./supabase";
+import type { SeenVerdict } from "./verdict";
 
 export type QueuedEntry = {
   /** Made on the phone. Stops a retry from creating a second row, and names the photo file. */
@@ -27,6 +29,8 @@ export type QueuedEntry = {
   notes: string | null;
   /** Pieces the scout bought. Missing on items queued before this was asked. */
   stock_qty?: number | null;
+  /** The verdict the scout was shown at the stall, sealed by the server, so the office keeps the same one. */
+  seen?: SeenVerdict | null;
   /** When the scout took it (phone clock), ISO. */
   captured_at: string;
   /** Where the photo sits on this phone until it is uploaded. */
@@ -37,7 +41,7 @@ export type QueuedEntry = {
   last_error: string | null;
 };
 
-export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes" | "stock_qty">;
+export type NewCapture = Pick<QueuedEntry, "item_name" | "sku_id" | "vendor_id" | "quoted_price" | "notes" | "stock_qty" | "seen">;
 export type QueueStatus = { pending: number; failing: number; syncing: boolean; online: boolean; lastError: string | null };
 
 const KEY = "scout-queue-v1";
@@ -140,20 +144,8 @@ async function upload(entry: QueuedEntry): Promise<void> {
   // The database has not had the stock update yet. The item is saved without its stock, not lost.
   if (row.error && entry.stock_qty && /stock_qty/.test(row.error.message)) row = await supabase.from("scout_entries").upsert(values, options);
   if (row.error) throw new Error(row.error.message);
-  void tellServer(entry.client_id);
-}
-
-/** Asks the dashboard to judge the item and draft its product. Nothing waits for it: the item is saved either way. */
-async function tellServer(clientId: string): Promise<void> {
-  if (!DASHBOARD_URL) return;
-  try {
-    const session = await supabase.auth.getSession();
-    const token = session.data.session?.access_token;
-    if (!token) return;
-    await fetch(`${DASHBOARD_URL}/api/mobile/scout-saved`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ client_id: clientId }) });
-  } catch {
-    // The office can still press Analyze on the feed.
-  }
+  // Nothing waits for this: the item is saved either way, and the office can still press Analyze on the feed.
+  void postToDashboard("/api/mobile/scout-saved", entry.seen ? { client_id: entry.client_id, seen: entry.seen } : { client_id: entry.client_id }, 120_000);
 }
 
 /** Uploads everything that can go now. Only one run at a time. */
@@ -163,10 +155,24 @@ export function syncNow(): Promise<void> {
     setStatus({ syncing: true });
     let lastError: string | null = null;
     try {
+      // Shops added with no signal go first, because the items point at them.
+      const shops = currentUserId && status.online ? await uploadShops(currentUserId) : null;
+      if (shops?.error) lastError = shops.error;
+      if (shops && shops.moved.size > 0) {
+        // The office already had a shop with that name: the items move to it. A seal names the old shop, so it is dropped.
+        await change((list) =>
+          list.map((item) => {
+            const to = shops.moved.get(item.vendor_id);
+            return to && to !== item.vendor_id ? { ...item, vendor_id: to, seen: null } : item;
+          }),
+        );
+      }
       for (const entry of await readAll()) {
         if (!status.online) break;
         if (currentUserId === null || entry.created_by !== currentUserId) continue;
         if (entry.next_attempt_at > Date.now()) continue;
+        // Its shop is still only on this phone. It goes once the shop does.
+        if (shops === null || shops.waiting.has(entry.vendor_id)) continue;
         try {
           await upload(entry);
           await change((list) => list.filter((item) => item.client_id !== entry.client_id));

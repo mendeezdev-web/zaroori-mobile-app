@@ -1,6 +1,6 @@
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
-import { Camera, Check, Search, Sparkles } from "lucide-react-native";
+import { Camera, Check, Plus, Search, Sparkles } from "lucide-react-native";
 
 import { Alert } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -9,11 +9,14 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { PickerField } from "../components/ui/picker-field";
 import { Text } from "../components/ui/text";
-import type { Catalog } from "../lib/catalog";
+import { type Catalog, type Vendor, rememberShop } from "../lib/catalog";
+import { DASHBOARD_URL } from "../lib/config";
 import { closestProduct } from "../lib/match";
 import { nameFromPhoto } from "../lib/naming";
 import { type Photo, choosePhoto, takePhoto } from "../lib/photo";
 import { enqueue, retryNow, useQueue } from "../lib/queue";
+import { addShop } from "../lib/shops";
+import { type LiveVerdict, type Verdict, verdictFor } from "../lib/verdict";
 import { cn } from "../lib/utils";
 import { color } from "../theme";
 
@@ -36,7 +39,6 @@ function rupees(amount: number): string {
   return `Rs ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
 }
 
-/** Reads the price box. Empty means the seller gave no price. */
 /** Pieces bought, typed as digits. Empty means nothing was bought. */
 function readStock(text: string): { pieces: number | null; problem?: string } {
   if (text.trim() === "") return { pieces: null };
@@ -46,6 +48,7 @@ function readStock(text: string): { pieces: number | null; problem?: string } {
   return { pieces };
 }
 
+/** Reads the price box. Empty means the seller gave no price. */
 function readPrice(text: string): { amount: number | null; problem?: string } {
   if (text.trim() === "") return { amount: null };
   const amount = Number(text.replace(/,/g, ""));
@@ -57,7 +60,10 @@ function readPrice(text: string): { amount: number | null; problem?: string } {
  * Capture, one question at a time: photo, name, shop, price, then a check screen before saving.
  * The entry is saved on the phone first and uploaded when there is signal.
  */
-export function Capture({ userId, catalog, active, onSeeEntries }: { userId: string; catalog: Catalog; active: boolean; onSeeEntries: () => void }) {
+/** The verdict for the answers on the check screen. `key` says which answers it was asked for. */
+type VerdictState = { key: string; status: "loading" } | { key: string; status: "ok"; live: LiveVerdict } | { key: string; status: "error"; error: string };
+
+export function Capture({ userId, catalog, active, onSeeEntries, onShopAdded }: { userId: string; catalog: Catalog; active: boolean; onSeeEntries: () => void; onShopAdded: (vendor: Vendor) => void }) {
   const queue = useQueue();
   const [step, setStep] = useState<Step>("photo");
   // True while fixing one answer from the check screen: Next then goes straight back there.
@@ -83,6 +89,12 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const [filled, setFilled] = useState(false);
   const [readNote, setReadNote] = useState<string | null>(null);
   const readRun = useRef(0);
+  const [verdict, setVerdict] = useState<VerdictState | null>(null);
+  const verdictRun = useRef(0);
+  // The form for a shop that is not in the list yet.
+  const [newShop, setNewShop] = useState<{ name: string; market: string } | null>(null);
+  const [addingShop, setAddingShop] = useState(false);
+  const [shopNote, setShopNote] = useState<string | null>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
   // A shop the office has since removed no longer counts as picked.
@@ -91,6 +103,39 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
   const product = catalog.skus.find((sku) => sku.id === skuId) ?? (skuPicked ? null : closestProduct(itemName, catalog.skus));
   const productFound = product !== null && !skuPicked;
   const index = step === "done" ? ORDER.length : ORDER.indexOf(step);
+
+  // What the item would be saved with. The verdict is asked again whenever any of it changes.
+  const quoted = readPrice(price).amount;
+  const question = { item_name: itemName.trim(), sku_id: product?.id ?? null, vendor_id: shop?.id ?? null, quoted_price: quoted, notes: notes.trim() || null };
+  const questionKey = JSON.stringify(question);
+  const questionRef = useRef(question);
+  useEffect(() => {
+    questionRef.current = question;
+  });
+  const currentVerdict = verdict?.key === questionKey ? verdict : null;
+
+  /** Asks whether to buy, for the answers as they are now. An answer for answers since changed is thrown away. */
+  const askVerdict = async () => {
+    const asked = questionRef.current;
+    const key = JSON.stringify(asked);
+    const run = ++verdictRun.current;
+    setVerdict({ key, status: "loading" });
+    const result = await verdictFor(asked);
+    if (run !== verdictRun.current) return;
+    setVerdict(result.ok ? { key, status: "ok", live: result.live } : { key, status: "error", error: result.error });
+  };
+  const askRef = useRef(askVerdict);
+  useEffect(() => {
+    askRef.current = askVerdict;
+  });
+
+  // On the check screen with signal, the verdict is asked by itself. A failed ask waits for Try again.
+  const wantVerdict = step === "check" && queue.online && DASHBOARD_URL !== "" && question.item_name !== "" && verdict?.key !== questionKey;
+  useEffect(() => {
+    if (!wantVerdict) return;
+    const timer = setTimeout(() => void askRef.current(), 0);
+    return () => clearTimeout(timer);
+  }, [wantVerdict, questionKey]);
 
   const goTo = (next: Step) => {
     setErrors({});
@@ -205,8 +250,12 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
     setSaving(true);
     try {
       const name = itemName.trim();
-      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: readPrice(price).amount, notes: notes.trim() || null, stock_qty: readStock(stock).pieces }, photo.uri, userId);
+      const seen = currentVerdict?.status === "ok" ? { verdict: currentVerdict.live.verdict, reason: currentVerdict.live.reason, seal: currentVerdict.live.seal } : null;
+      await enqueue({ item_name: name, sku_id: product?.id ?? null, vendor_id: shop.id, quoted_price: readPrice(price).amount, notes: notes.trim() || null, stock_qty: readStock(stock).pieces, seen }, photo.uri, userId);
       readRun.current += 1;
+      verdictRun.current += 1;
+      setVerdict(null);
+      setShopNote(null);
       setReading(false);
       setFilled(false);
       setReadNote(null);
@@ -225,6 +274,37 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
       setErrors({ form: error instanceof Error ? error.message : "Could not save. Try again." });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openNewShop = () => {
+    setErrors({});
+    // A search with no match is most likely the new shop's name. Scouts tend to stay in one market.
+    setNewShop({ name: shopSearch.trim(), market: shop?.market ?? "" });
+  };
+
+  const saveNewShop = async () => {
+    if (!newShop || addingShop) return;
+    const name = newShop.name.trim().replace(/\s+/g, " ");
+    const market = newShop.market.trim().replace(/\s+/g, " ");
+    if (!name) return setErrors({ shop_name: "Type the name of the shop." });
+    if (name.length > 120) return setErrors({ shop_name: "That name is too long. Make it shorter." });
+    if (market.length > 120) return setErrors({ shop_market: "That market name is too long. Make it shorter." });
+    setAddingShop(true);
+    try {
+      const result = await addShop(name, market || null, userId, queue.online);
+      if (!result.ok) return setErrors({ shop_name: result.error });
+      onShopAdded(result.vendor);
+      if (!result.kept) void rememberShop(result.vendor);
+      setVendorId(result.vendor.id);
+      setShopSearch("");
+      setNewShop(null);
+      setShopNote(result.kept ? `${result.vendor.name} is saved on this phone. It is sent to the office with your items when there is signal.` : null);
+      goTo(fixing ? "check" : "price");
+    } catch {
+      setErrors({ shop_name: "The shop could not be saved. Try again." });
+    } finally {
+      setAddingShop(false);
     }
   };
 
@@ -391,19 +471,76 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
             </View>
             {catalog.vendors.length === 0 ? (
               <Alert variant="warning">
-                <Text>The list of shops has not loaded yet. Open the app once where there is signal, and it will be kept on this phone.</Text>
+                <Text>The list of shops has not loaded yet. Open the app once where there is signal, or add the shop you are at below.</Text>
               </Alert>
             ) : shops.length === 0 ? (
-              <Text className={HELP}>No shop matches “{shopSearch.trim()}”. Try a shorter word.</Text>
+              <Text className={HELP}>No shop matches “{shopSearch.trim()}”. Try a shorter word, or add it as a new shop.</Text>
             ) : shops.length > SHOPS_SHOWN ? (
               <Text className={HELP}>Showing the first {SHOPS_SHOWN} shops. Search to find the others.</Text>
             ) : null}
-            {catalog.vendors.length > 0 && <Text className={HELP}>Shop not in the list? Ask the office to add it.</Text>}
+            {newShop ? (
+              <Card className="gap-3 p-3.5">
+                <Text className="text-lg font-bold">Add a new shop</Text>
+                <View className="gap-2">
+                  <Label className="text-[15px]">Shop name</Label>
+                  <Input
+                    accessibilityLabel="Shop name"
+                    value={newShop.name}
+                    onChangeText={(text) => {
+                      setNewShop((now) => (now ? { ...now, name: text } : now));
+                      if (errors.shop_name) setErrors({});
+                    }}
+                    placeholder="The name on the board"
+                    invalid={Boolean(errors.shop_name)}
+                    autoFocus
+                    autoCorrect={false}
+                    returnKeyType="next"
+                  />
+                  {errors.shop_name && <Text accessibilityRole="alert" className={ERROR}>{errors.shop_name}</Text>}
+                </View>
+                <View className="gap-2">
+                  <Label className="text-[15px]">Market. You can skip this.</Label>
+                  <Input
+                    accessibilityLabel="Market"
+                    value={newShop.market}
+                    onChangeText={(text) => {
+                      setNewShop((now) => (now ? { ...now, market: text } : now));
+                      if (errors.shop_market) setErrors({});
+                    }}
+                    placeholder="For example: Shah Alam Market"
+                    invalid={Boolean(errors.shop_market)}
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    onSubmitEditing={() => void saveNewShop()}
+                  />
+                  {errors.shop_market && <Text accessibilityRole="alert" className={ERROR}>{errors.shop_market}</Text>}
+                </View>
+                {!queue.online && <Text className="text-sm text-muted-foreground">No signal. The shop is kept on this phone and sent to the office later.</Text>}
+                <View className="flex-row gap-2">
+                  <Button variant="outline" disabled={addingShop} onPress={() => { setNewShop(null); setErrors({}); }}>
+                    <Text>Cancel</Text>
+                  </Button>
+                  <Button className="flex-1" loading={addingShop} onPress={() => void saveNewShop()}>
+                    <Text>{addingShop ? "Adding…" : "Add shop and use it"}</Text>
+                  </Button>
+                </View>
+              </Card>
+            ) : (
+              <Button variant="outline" onPress={openNewShop}>
+                <Plus size={18} color={color.ink} />
+                <Text>Shop not in the list? Add it</Text>
+              </Button>
+            )}
           </>
         )}
 
         {step === "price" && (
           <>
+            {shopNote && (
+              <Alert variant="tip">
+                <Text>{shopNote}</Text>
+              </Alert>
+            )}
             <View className={cn("min-h-[76px] flex-row items-center gap-2.5 rounded-card border px-[18px]", errors.price ? "border-destructive" : "border-input")}>
               <Text className="text-2xl font-bold text-muted-foreground">Rs</Text>
               <TextInput
@@ -456,6 +593,14 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
 
         {step === "check" && (
           <>
+            <VerdictCard
+              state={currentVerdict}
+              online={queue.online}
+              quoted={quoted}
+              ourProduct={product !== null}
+              onRetry={() => void askVerdict()}
+              onNewPrice={() => fix("price")}
+            />
             <Card className="overflow-hidden">
               {photo && (
                 <Pressable accessibilityRole="button" accessibilityLabel="Change the photo" onPress={() => fix("photo")}>
@@ -535,6 +680,66 @@ export function Capture({ userId, catalog, active, onSeeEntries }: { userId: str
         </View>
       )}
     </KeyboardAvoidingView>
+  );
+}
+
+const VERDICT_LOOK: Record<Verdict, { title: string; box: string; text: string }> = {
+  BUY: { title: "Buy it", box: "bg-success", text: "text-success-foreground" },
+  NEGOTIATE: { title: "Ask for a lower price", box: "bg-primary", text: "text-foreground" },
+  TEST: { title: "Buy a few to try", box: "bg-foreground", text: "text-background" },
+  SKIP: { title: "Skip it", box: "bg-destructive-soft", text: "text-destructive" },
+};
+
+/**
+ * Whether to buy, shown before saving so the scout can act while still at the stall.
+ * Saving never waits for it: with no signal or no answer, the office judges the item after it uploads.
+ */
+function VerdictCard({ state, online, quoted, ourProduct, onRetry, onNewPrice }: { state: VerdictState | null; online: boolean; quoted: number | null; ourProduct: boolean; onRetry: () => void; onNewPrice: () => void }) {
+  if (!DASHBOARD_URL) return null;
+  if (!online && state?.status !== "ok") {
+    return (
+      <Alert>
+        <Text>No signal, so there is no verdict yet. Save the item and the office will judge it.</Text>
+      </Alert>
+    );
+  }
+  if (!state || state.status === "loading") {
+    return (
+      <View accessibilityLiveRegion="polite" className="min-h-16 flex-row items-center gap-3 rounded-card bg-muted p-3.5">
+        <ActivityIndicator color={color.ink} />
+        <Text className="flex-1 text-[15px] font-semibold">Checking if we should buy this…</Text>
+      </View>
+    );
+  }
+  if (state.status === "error") {
+    return (
+      <Alert>
+        <Text>{state.error}</Text>
+        <Button variant="outline" size="sm" onPress={onRetry}>
+          <Text>Try again</Text>
+        </Button>
+      </Alert>
+    );
+  }
+  const { verdict, reason, ask } = state.live;
+  const look = VERDICT_LOOK[verdict];
+  const askLine = ask
+    ? ourProduct
+      ? `${quoted == null ? "Aim for" : "Ask for"} ${rupees(ask.price)} or less. We sell it at ${rupees(ask.sellAt)}.`
+      : `At ${rupees(ask.price)} or less we can sell it at ${rupees(ask.sellAt)}.`
+    : null;
+  const priceButton = quoted == null ? "Add the seller's price" : verdict === "BUY" ? null : "The seller changed the price";
+  return (
+    <View accessibilityLiveRegion="polite" className={cn("gap-2 rounded-card p-4", look.box)}>
+      <Text accessibilityRole="header" className={cn("text-2xl font-extrabold", look.text)}>{look.title}</Text>
+      <Text className={cn("text-[15px] leading-[21px]", look.text)}>{reason}</Text>
+      {askLine && <Text className={cn("text-[17px] font-bold", look.text)}>{askLine}</Text>}
+      {priceButton && (
+        <Button variant="outline" size="sm" className="mt-1 self-start bg-background" onPress={onNewPrice}>
+          <Text>{priceButton}</Text>
+        </Button>
+      )}
+    </View>
   );
 }
 

@@ -113,7 +113,15 @@ function Home({ userId, email }: { userId: string; email: string }) {
         <>
           {/* Both tabs stay mounted, so a half-filled capture is not lost when the scout looks at the list. */}
           <View className={tab === "capture" ? "flex-1" : "hidden"}>
-            <Capture userId={userId} catalog={catalog} active={tab === "capture"} onSeeEntries={() => setTab("entries")} />
+            <Capture
+              userId={userId}
+              catalog={catalog}
+              active={tab === "capture"}
+              onSeeEntries={() => setTab("entries")}
+              onShopAdded={(vendor) =>
+                setCatalog((now) => (now.vendors.some((item) => item.id === vendor.id) ? now : { ...now, vendors: [...now.vendors, vendor].sort((a, b) => a.name.localeCompare(b.name)) }))
+              }
+            />
           </View>
           <View className={tab === "entries" ? "flex-1" : "hidden"}>
             <Entries userId={userId} vendors={catalog.vendors} active={tab === "entries"} />

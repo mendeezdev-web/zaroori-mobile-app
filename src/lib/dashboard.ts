@@ -8,6 +8,15 @@ export type DashboardReply<T> = { ok: true; body: T } | { ok: false; error: stri
  * Never throws: no signal, a timeout or a refusal all come back as { ok: false }. `error` is the server's own words, if any.
  */
 export async function postToDashboard<T>(path: string, body: unknown, timeoutMs: number): Promise<DashboardReply<T>> {
+  return callDashboard<T>("POST", path, body, timeoutMs);
+}
+
+/** Reads from the dashboard with the scout's own sign-in token. Never throws: see postToDashboard. */
+export async function getFromDashboard<T>(path: string, timeoutMs: number): Promise<DashboardReply<T>> {
+  return callDashboard<T>("GET", path, undefined, timeoutMs);
+}
+
+async function callDashboard<T>(method: "GET" | "POST", path: string, body: unknown, timeoutMs: number): Promise<DashboardReply<T>> {
   if (!DASHBOARD_URL) return { ok: false, error: null, status: null };
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
@@ -17,9 +26,9 @@ export async function postToDashboard<T>(path: string, body: unknown, timeoutMs:
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${DASHBOARD_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
+      method,
+      headers: { ...(method === "POST" ? { "Content-Type": "application/json" } : {}), Authorization: `Bearer ${token}` },
+      ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
     });
     const reply = (await response.json().catch(() => null)) as (T & { error?: unknown }) | null;

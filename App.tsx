@@ -4,22 +4,24 @@ import { useEffect, useState } from "react";
 import "./global.css";
 
 import { ActivityIndicator, Alert, Pressable, View } from "react-native";
-import { Camera, ClipboardList, type LucideIcon } from "lucide-react-native";
+import { Camera, ClipboardList, ShoppingBasket, type LucideIcon } from "lucide-react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { Button } from "./src/components/ui/button";
 import { Text } from "./src/components/ui/text";
 import { type Catalog, cachedCatalog, fetchCatalog } from "./src/lib/catalog";
+import { useBuyTasks } from "./src/lib/buy-tasks";
 import { configured } from "./src/lib/config";
 import { cn } from "./src/lib/utils";
 import { pendingCount, startQueue, useQueue } from "./src/lib/queue";
 import { supabase } from "./src/lib/supabase";
 import { Capture } from "./src/screens/Capture";
 import { Entries } from "./src/screens/Entries";
+import { ToBuy } from "./src/screens/ToBuy";
 import { SignIn } from "./src/screens/SignIn";
 import { color } from "./src/theme";
 
-type Tab = "capture" | "entries";
+type Tab = "capture" | "entries" | "buy";
 
 export default function App() {
   return (
@@ -62,6 +64,9 @@ function Home({ userId, email }: { userId: string; email: string }) {
   // null until the server answers. With no signal it stays null and the scout carries on: the server checks every upload anyway.
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const queue = useQueue();
+  // Items the office approved this scout to buy. The To buy tab shows only while there are some.
+  const buy = useBuyTasks(queue.online);
+  const shown: Tab = tab === "buy" && buy.tasks.length === 0 ? "capture" : tab;
 
   useEffect(() => {
     let current = true;
@@ -112,24 +117,30 @@ function Home({ userId, email }: { userId: string; email: string }) {
       ) : (
         <>
           {/* Both tabs stay mounted, so a half-filled capture is not lost when the scout looks at the list. */}
-          <View className={tab === "capture" ? "flex-1" : "hidden"}>
+          <View className={shown === "capture" ? "flex-1" : "hidden"}>
             <Capture
               userId={userId}
               catalog={catalog}
-              active={tab === "capture"}
+              active={shown === "capture"}
               onSeeEntries={() => setTab("entries")}
               onShopAdded={(vendor) =>
                 setCatalog((now) => (now.vendors.some((item) => item.id === vendor.id) ? now : { ...now, vendors: [...now.vendors, vendor].sort((a, b) => a.name.localeCompare(b.name)) }))
               }
             />
           </View>
-          <View className={tab === "entries" ? "flex-1" : "hidden"}>
-            <Entries userId={userId} vendors={catalog.vendors} active={tab === "entries"} />
+          <View className={shown === "entries" ? "flex-1" : "hidden"}>
+            <Entries userId={userId} vendors={catalog.vendors} active={shown === "entries"} />
           </View>
+          {buy.tasks.length > 0 && (
+            <View className={shown === "buy" ? "flex-1" : "hidden"}>
+              <ToBuy tasks={buy.tasks} onBought={buy.reload} />
+            </View>
+          )}
 
           <View className="flex-row border-t border-border bg-background" accessibilityRole="tablist">
-            <TabButton label="Capture" icon={Camera} active={tab === "capture"} onPress={() => setTab("capture")} />
-            <TabButton label="My entries" icon={ClipboardList} active={tab === "entries"} onPress={() => setTab("entries")} badge={queue.pending} />
+            <TabButton label="Capture" icon={Camera} active={shown === "capture"} onPress={() => setTab("capture")} />
+            {buy.tasks.length > 0 && <TabButton label="To buy" icon={ShoppingBasket} active={shown === "buy"} onPress={() => setTab("buy")} badge={buy.tasks.length} badgeLabel="to buy" />}
+            <TabButton label="My entries" icon={ClipboardList} active={shown === "entries"} onPress={() => setTab("entries")} badge={queue.pending} />
           </View>
         </>
       )}
@@ -137,9 +148,9 @@ function Home({ userId, email }: { userId: string; email: string }) {
   );
 }
 
-function TabButton({ label, icon: Icon, active, onPress, badge = 0 }: { label: string; icon: LucideIcon; active: boolean; onPress: () => void; badge?: number }) {
+function TabButton({ label, icon: Icon, active, onPress, badge = 0, badgeLabel = "waiting to upload" }: { label: string; icon: LucideIcon; active: boolean; onPress: () => void; badge?: number; badgeLabel?: string }) {
   return (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={badge > 0 ? `${label}, ${badge} waiting to upload` : label} onPress={onPress} className="flex-1 items-center gap-0.5 pb-1.5 pt-2">
+    <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={badge > 0 ? `${label}, ${badge} ${badgeLabel}` : label} onPress={onPress} className="flex-1 items-center gap-0.5 pb-1.5 pt-2">
       <View className={cn("h-[30px] w-14 items-center justify-center rounded-full", active && "bg-primary")}>
         <Icon size={20} color={active ? color.ink : color.muted} />
         {badge > 0 && (

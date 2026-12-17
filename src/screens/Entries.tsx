@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { FlatList, Image, Linking, Pressable, RefreshControl, ScrollView, View } from "react-native";
 
 import { Alert } from "../components/ui/alert";
-import { Badge, type BadgeProps } from "../components/ui/badge";
 import { Card, CardContent } from "../components/ui/card";
 import { Text } from "../components/ui/text";
 import type { Vendor } from "../lib/catalog";
@@ -11,15 +10,7 @@ import { supabase } from "../lib/supabase";
 import { color } from "../theme";
 import { type QuotedAs, describeQuotedAs, money } from "../lib/units";
 
-type Verdict = "BUY" | "NEGOTIATE" | "TEST" | "SKIP";
-type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string; quotedAs: QuotedAs | null; photos: string[] };
-
-const VERDICT: Record<Verdict, { label: string; variant?: BadgeProps["variant"]; className?: string; text?: string }> = {
-  BUY: { label: "Buy", className: "bg-success", text: "text-success-foreground" },
-  NEGOTIATE: { label: "Negotiate", variant: "default" },
-  TEST: { label: "Test", className: "bg-foreground", text: "text-background" },
-  SKIP: { label: "Skip", variant: "destructive" },
-};
+type Entry = { id: string; item: string; vendorId: string | null; price: number | null; at: string; quotedAs: QuotedAs | null; photos: string[] };
 
 function when(iso: string): string {
   const date = new Date(iso);
@@ -27,7 +18,7 @@ function when(iso: string): string {
 }
 
 
-/** The scout's own uploads, newest first, with the buying verdict once the office has run it. */
+/** The scout's own uploads, newest first. The buying verdict is for the office, so it is not shown here. */
 export function Entries({ userId, vendors, active }: { userId: string; vendors: Vendor[]; active: boolean }) {
   const queue = useQueue();
   const [entries, setEntries] = useState<Entry[] | null>(null);
@@ -40,7 +31,7 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
     setLoading(true);
     try {
       const read = (extra: string) =>
-        supabase.from("scout_entries").select(`id, item_name, vendor_id, quoted_price, ai_verdict, ai_reason, captured_at, photo_path${extra}`).eq("created_by", userId).order("captured_at", { ascending: false }).limit(40);
+        supabase.from("scout_entries").select(`id, item_name, vendor_id, quoted_price, captured_at, photo_path${extra}`).eq("created_by", userId).order("captured_at", { ascending: false }).limit(40);
       let result = await read(", extra_photo_paths, price_unit, unit_size, unit_price");
       // Each later database update added columns. The list loads without the ones that are missing, newest first.
       if (result.error && /extra_photo_paths/.test(result.error.message)) result = await read(", price_unit, unit_size, unit_price");
@@ -55,8 +46,6 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
           item: row.item_name as string,
           vendorId: (row.vendor_id as string | null) ?? null,
           price: row.quoted_price == null ? null : Number(row.quoted_price),
-          verdict: (row.ai_verdict as Verdict | null) ?? null,
-          reason: (row.ai_reason as string | null) ?? null,
           at: row.captured_at as string,
           photos: [row.photo_path as string, ...(((row.extra_photo_paths as string[] | null | undefined) ?? []) as string[])].filter(Boolean),
           quotedAs:
@@ -105,24 +94,17 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
           )}
         </View>
       }
-      ListEmptyComponent={entries && !problem ? <Text className="rounded-card border border-dashed border-border p-7 text-center text-sm text-muted-foreground">Nothing uploaded yet. Your captures show here with the buying verdict.</Text> : undefined}
+      ListEmptyComponent={entries && !problem ? <Text className="rounded-card border border-dashed border-border p-7 text-center text-sm text-muted-foreground">Nothing uploaded yet. Your captures show here.</Text> : undefined}
       renderItem={({ item }) => {
-        const verdict = item.verdict ? VERDICT[item.verdict] : null;
         const vendor = item.vendorId ? vendorName.get(item.vendorId) : undefined;
         return (
           <Card>
             <CardContent>
-              <View className="flex-row items-start gap-2.5">
-                <Text className="flex-1 font-semibold">{item.item}</Text>
-                <Badge variant={verdict ? verdict.variant : "secondary"} className={verdict?.className}>
-                  <Text className={verdict?.text}>{verdict ? verdict.label : "Waiting"}</Text>
-                </Badge>
-              </View>
+              <Text className="font-semibold">{item.item}</Text>
               <Text className="text-sm text-muted-foreground">
                 {item.price == null ? "No price" : item.quotedAs ? `${describeQuotedAs(item.quotedAs)} · ${money(item.price)} each` : money(item.price)}
                 {vendor ? ` · ${vendor}` : ""} · {when(item.at)}
               </Text>
-              {item.reason ? <Text className="text-sm">{item.reason}</Text> : null}
               {item.photos.length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="mt-1 gap-2">
                   {item.photos.map((path, at) => (

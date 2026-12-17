@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { FlatList, RefreshControl, View } from "react-native";
+import { FlatList, Image, Linking, Pressable, RefreshControl, ScrollView, View } from "react-native";
 
 import { Alert } from "../components/ui/alert";
 import { Badge, type BadgeProps } from "../components/ui/badge";
@@ -12,7 +12,7 @@ import { color } from "../theme";
 import { type QuotedAs, describeQuotedAs, money } from "../lib/units";
 
 type Verdict = "BUY" | "NEGOTIATE" | "TEST" | "SKIP";
-type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string; quotedAs: QuotedAs | null };
+type Entry = { id: string; item: string; vendorId: string | null; price: number | null; verdict: Verdict | null; reason: string | null; at: string; quotedAs: QuotedAs | null; photos: string[] };
 
 const VERDICT: Record<Verdict, { label: string; variant?: BadgeProps["variant"]; className?: string; text?: string }> = {
   BUY: { label: "Buy", className: "bg-success", text: "text-success-foreground" },
@@ -33,14 +33,17 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Links to the photos, signed with the scout's own session.
+  const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const read = (extra: string) =>
-        supabase.from("scout_entries").select(`id, item_name, vendor_id, quoted_price, ai_verdict, ai_reason, captured_at${extra}`).eq("created_by", userId).order("captured_at", { ascending: false }).limit(40);
-      let result = await read(", price_unit, unit_size, unit_price");
-      // The database has not had the units update yet: the list loads without them.
+        supabase.from("scout_entries").select(`id, item_name, vendor_id, quoted_price, ai_verdict, ai_reason, captured_at, photo_path${extra}`).eq("created_by", userId).order("captured_at", { ascending: false }).limit(40);
+      let result = await read(", extra_photo_paths, price_unit, unit_size, unit_price");
+      // Each later database update added columns. The list loads without the ones that are missing, newest first.
+      if (result.error && /extra_photo_paths/.test(result.error.message)) result = await read(", price_unit, unit_size, unit_price");
       if (result.error && /price_unit|unit_size|unit_price/.test(result.error.message)) result = await read("");
       const { error } = result;
       const data = result.data as unknown as Record<string, unknown>[] | null;
@@ -55,12 +58,20 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
           verdict: (row.ai_verdict as Verdict | null) ?? null,
           reason: (row.ai_reason as string | null) ?? null,
           at: row.captured_at as string,
+          photos: [row.photo_path as string, ...(((row.extra_photo_paths as string[] | null | undefined) ?? []) as string[])].filter(Boolean),
           quotedAs:
             (row.price_unit === "dozen" || row.price_unit === "carton") && Number(row.unit_size) >= 2 && Number(row.unit_price) > 0
               ? { unit: row.price_unit, size: Number(row.unit_size), price: Number(row.unit_price) }
               : null,
         })),
       );
+      const paths = (data ?? []).flatMap((row) => [row.photo_path as string, ...(((row.extra_photo_paths as string[] | null | undefined) ?? []) as string[])]).filter(Boolean);
+      if (paths.length > 0) {
+        const signed = await supabase.storage.from("scout-photos").createSignedUrls(paths, 3600);
+        if (!signed.error && signed.data) {
+          setPhotoUrls(Object.fromEntries(signed.data.flatMap((file) => (file.path && file.signedUrl ? [[file.path, file.signedUrl]] : []))));
+        }
+      }
     } catch {
       setProblem("No signal. This list updates when you are back online.");
     } finally {
@@ -112,6 +123,22 @@ export function Entries({ userId, vendors, active }: { userId: string; vendors: 
                 {vendor ? ` · ${vendor}` : ""} · {when(item.at)}
               </Text>
               {item.reason ? <Text className="text-sm">{item.reason}</Text> : null}
+              {item.photos.length > 0 ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="mt-1 gap-2">
+                  {item.photos.map((path, at) => (
+                    <Pressable
+                      key={path}
+                      disabled={!photoUrls[path]}
+                      onPress={() => void Linking.openURL(photoUrls[path])}
+                      accessibilityRole="imagebutton"
+                      accessibilityLabel={`Open photo ${at + 1} of ${item.photos.length} of ${item.item}`}
+                      className="size-16 overflow-hidden rounded-lg bg-muted"
+                    >
+                      {photoUrls[path] ? <Image source={{ uri: photoUrls[path] }} className="size-full" resizeMode="cover" /> : null}
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
             </CardContent>
           </Card>
         );

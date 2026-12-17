@@ -141,7 +141,6 @@ async function upload(entry: QueuedEntry): Promise<void> {
       notes: entry.notes,
       captured_at: entry.captured_at,
   };
-  const options = { onConflict: "client_id", ignoreDuplicates: true };
   const quotedAs = entry.quoted_as ?? null;
   // Stock and units are left out when there are none, so such an item saves on a database that lacks those columns.
   let stock = Boolean(entry.stock_qty);
@@ -152,8 +151,10 @@ async function upload(entry: QueuedEntry): Promise<void> {
     if (units && quotedAs) Object.assign(row, { price_unit: quotedAs.unit, unit_size: quotedAs.size, unit_price: quotedAs.price });
     // Without the units columns, the seller's own price goes in the note so it is not lost.
     if (!units && quotedAs) row.notes = [entry.notes, `Seller's price: ${describeQuotedAs(quotedAs)}.`].filter(Boolean).join("\n").slice(0, 2000);
-    const saved = await supabase.from("scout_entries").upsert(row, options);
-    if (!saved.error) break;
+    // A plain insert, not an upsert: the buyer role may write scout items but not read them, and an upsert reads.
+    // The row's client_id is unique, so a retry after a lost response finds it already there, and that counts as saved.
+    const saved = await supabase.from("scout_entries").insert(row);
+    if (!saved.error || saved.error.code === "23505") break;
     // The database has not had that update yet. The item is saved without it, not lost.
     if (units && /price_unit|unit_size|unit_price/.test(saved.error.message)) units = false;
     else if (stock && /stock_qty/.test(saved.error.message)) stock = false;
